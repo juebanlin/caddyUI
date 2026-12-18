@@ -1,17 +1,18 @@
-name: Build & Push
+name: Build prerelease
 
 on:
   push:
     tags:
-      - "v*"
+      - "v*-*"
   workflow_dispatch:
     inputs:
       version:
-        description: "Version tag (e.g. 1.0.3)"
+        description: "Prerelease only (e.g. 1.0.1-rc.1)"
         required: true
 
 jobs:
   build:
+    if: github.event_name == 'push' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -24,31 +25,15 @@ jobs:
         id: version
         env:
           INPUT_VERSION: ${{ github.event.inputs.version }}
-          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            VERSION="$INPUT_VERSION"
-          else
-            VERSION="${GITHUB_REF#refs/tags/}"
-          fi
+          set -euo pipefail
+          VERSION="${INPUT_VERSION:-$GITHUB_REF_NAME}"
           VERSION="${VERSION#v}"
-          if ! printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z][0-9A-Za-z.-]*)?$'; then
-            echo "Invalid version: $VERSION" >&2
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+-[0-9A-Za-z][0-9A-Za-z.-]*$ ]]; then
+            echo "A prerelease suffix is required" >&2
             exit 1
           fi
-          echo "tag=$VERSION" >> $GITHUB_OUTPUT
-
-          # 正式版本（不带预发布后缀）才推进 latest；
-          # v1.2.0-unstable.N 这类预发布构建只推带版本号的 tag，
-          # 避免把未验证的镜像推给使用 :latest 的部署。
-          {
-            echo "tags<<TAGS_EOF"
-            echo "${DOCKERHUB_USERNAME}/caddy-ui:${VERSION}"
-            if ! printf '%s' "$VERSION" | grep -q '-'; then
-              echo "${DOCKERHUB_USERNAME}/caddy-ui:latest"
-            fi
-            echo "TAGS_EOF"
-          } >> $GITHUB_OUTPUT
+          echo "tag=$VERSION" >> "$GITHUB_OUTPUT"
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v3
@@ -68,7 +53,7 @@ jobs:
           context: .
           push: true
           platforms: linux/amd64,linux/arm64
-          tags: ${{ steps.version.outputs.tags }}
+          tags: ${{ secrets.DOCKERHUB_USERNAME }}/caddy-ui:${{ steps.version.outputs.tag }}
           build-args: |
             GOPROXY=https://proxy.golang.org|https://goproxy.cn|direct
             APP_VERSION=v${{ steps.version.outputs.tag }}

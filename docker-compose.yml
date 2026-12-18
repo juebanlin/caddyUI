@@ -1,9 +1,6 @@
 services:
   caddy:
-    build:
-      context: .
-      pull: true
-    image: juebanlin/caddy-ui:1.0.0-auth.1
+    image: ${CADDY_UI_IMAGE:-juebanlin/caddy-ui:1.0.0}
     container_name: caddy-ui
     ports:
       - "8888:8888"     # 管理面板和 API

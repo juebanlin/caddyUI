@@ -1,6 +1,6 @@
 > **非官方维护分支** · 基于 [jadylc/caddyUI](https://github.com/jadylc/caddyUI)（[MIT](LICENSE)，Copyright (c) 2024 caddy-ui contributors）。
 > 本分支增加管理面板认证和密码管理，收紧 Admin API 监听范围，并在发布镜像中附带许可声明。上游项目不负责本分支的构建或支持。
-> 示例镜像为预发布标签，请先确认 [Docker Hub](https://hub.docker.com/r/juebanlin/caddy-ui/tags) 已有对应版本。
+> 推荐固定使用 [Docker Hub](https://hub.docker.com/r/juebanlin/caddy-ui/tags) 镜像 `juebanlin/caddy-ui:1.0.0`。`latest` 跟随本分支的正式版。
 
 <p align="center">
   <img src="docs/readme-hero.png" alt="Caddy UI - 中文 Caddy Web 管理面板" width="860">
@@ -91,14 +91,16 @@
 
 ## 快速开始
 
+[正式版 v1.0.0](https://github.com/juebanlin/caddyUI/releases/tag/v1.0.0) 直接沿用已经验证的 `1.0.0-auth.1` 多架构镜像，面板可能仍显示 `v1.0.0-auth.1`。从该测试版切换时只需修改镜像标签，保留原来的 `/config` 和 `/data` 挂载即可。后续预发布版本不会更新 `latest`。
+
 ### 方式一：Host 网络模式
 
-这是仓库内 `docker-compose.yml` 当前使用的模式，适合需要直接监听宿主机 `80/443` 和自定义端口的网关场景。
+适合需要直接监听宿主机 `80/443` 和自定义端口的网关场景。
 
 ```yaml
 services:
   caddy:
-    image: juebanlin/caddy-ui:1.0.0-auth.1
+    image: juebanlin/caddy-ui:1.0.0
     container_name: caddy-ui
     network_mode: host
     environment:
@@ -127,12 +129,12 @@ http://<服务器 IP>:8888/
 
 ### 方式二：桥接网络模式
 
-如果你不想使用 Host 网络，可以显式发布端口。反代里配置了额外监听端口时，也要同步发布对应端口。
+仓库内的 `docker-compose.yml` 使用桥接网络并显式发布端口。反代里配置了额外监听端口时，也要同步发布对应端口。
 
 ```yaml
 services:
   caddy:
-    image: juebanlin/caddy-ui:1.0.0-auth.1
+    image: juebanlin/caddy-ui:1.0.0
     container_name: caddy-ui
     ports:
       - "8888:8888"     # 管理面板和 API
@@ -445,9 +447,10 @@ DigitalPlat / DNSHE API Key 不通过环境变量配置，请在界面的凭据�
 ## 从源码构建
 
 ```bash
-git clone --branch codex/auth-image https://github.com/juebanlin/caddyUI.git
+git clone --branch main https://github.com/juebanlin/caddyUI.git
 cd caddyUI
-docker compose up -d --build
+docker build -t caddy-ui:local .
+CADDY_UI_IMAGE=caddy-ui:local docker compose up -d
 ```
 
 Dockerfile 分为四个阶段：
