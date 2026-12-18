@@ -3,6 +3,7 @@ import { ReactQueryDevtools } from "@tanstack/react-query-devtools";
 import EasyModal from "ez-modal-react";
 import { ToastContainer } from "react-toastify";
 import { ThemeProvider } from "src/context";
+import { PanelLogin } from "src/PanelLogin";
 import Router from "src/Router.tsx";
 
 const queryClient = new QueryClient();
@@ -12,7 +13,9 @@ function App() {
 		<ThemeProvider>
 			<QueryClientProvider client={queryClient}>
 				<EasyModal.Provider>
-					<Router />
+					<PanelLogin>
+						<Router />
+					</PanelLogin>
 				</EasyModal.Provider>
 				<ToastContainer
 					position="top-right"

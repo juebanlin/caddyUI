@@ -32,7 +32,7 @@
 | 局域网设备 | 保存设备 MAC 地址，一键发送 Wake-on-LAN 唤醒包 |
 
 > [!IMPORTANT]
-> 管理面板当前没有内置登录鉴权。生产环境请只允许内网/VPN 访问，或放在可信认证网关后面；不要把 Caddy Admin API `2019` 暴露到公网。
+> 管理面板默认启用单管理员登录。首次部署或从未启用认证的版本升级后，请按下文读取初始密码。面板 `8888` 为 HTTP，请仅在可信网络、VPN 或 HTTPS 入口后访问。
 
 ## 目录
 
@@ -147,6 +147,20 @@ volumes:
   caddy_config:
 ```
 
+## 管理员登录
+
+固定账号为 `admin`。首次启动未配置密码时，系统会随机生成密码并写入持久化目录，**不会写入容器日志**。使用实际容器名执行：
+
+```sh
+docker exec caddy-ui cat /config/initial-admin-password
+```
+
+登录后在右上角管理员菜单选择「修改密码」。新密码至少 8 个字符，最多 72 字节。保存后自动移除初始密码文件，并注销所有设备。会话最长 12 小时，重启后需重新登录。连续 5 次失败后暂停密码验证 30 秒。
+
+- 可在首次启动前指定下方的密码文件或环境变量（二选一）。已有 `/config/admin-password.hash` 时不再读取初始密码，重新创建容器不会覆盖已修改的密码。请妥善保护 `/config`，初始化后移除不再需要的密码注入配置。
+- 忘记密码：停止容器，备份 `/config`，将 `admin-password.hash` 移出该目录，移除初始密码变量后启动，即可重新生成随机密码。不要清空配置目录。
+- 登录只保护面板和 `/api/` 管理接口，不改变业务站点认证。现有 API 客户端需先向 `/api/auth/login` POST JSON（`username`、`password`），再携带返回的会话 Cookie。所有写请求（包括登录）都要带 `X-Caddy-UI: 1` 请求头。
+
 ## 端口说明
 
 | 端口 | 用途 | 是否建议公网暴露 |
@@ -154,7 +168,7 @@ volumes:
 | `8888` | 管理面板和后端 API | 不建议，推荐仅内网/VPN 访问 |
 | `80` | 业务 HTTP、ACME HTTP-01 验证 | 需要 HTTP-01 时必须公网可达 |
 | `443` | 业务 HTTPS | 按业务需要 |
-| `2019` | Caddy Admin API | 不建议公网暴露 |
+| `2019` | Caddy Admin API | 仅监听 127.0.0.1，不要对外映射 |
 | 自定义端口 | 反代多监听端口，例如 `11111`、`8443` | 按业务需要 |
 
 反代页面里的「监听端口」是 Caddy 容器内监听端口。例如填写：
@@ -417,6 +431,8 @@ RU 等常见 WHOIS 响应格式的到期时间解析。
 | 变量 | 默认值 | 说明 |
 | --- | --- | --- |
 | `TZ` | `Asia/Shanghai` | 容器时区 |
+| `CADDY_UI_ADMIN_PASSWORD_FILE` | 未设置 | 首次启动从容器内文件读取密码（推荐 Docker Secret） |
+| `CADDY_UI_ADMIN_PASSWORD` | 未设置 | 首次启动指定密码；注意环境变量可通过容器检查功能读取 |
 | `DIGITALPLAT_API_BASE_URL` | `https://domain-api.digitalplat.org/api/v1` | 测试或私有代理场景可覆盖 |
 | `DNSHE_API_BASE_URL` | `https://api005.dnshe.com/index.php?m=domain_hub` | 测试或私有代理场景可覆盖 |
 
@@ -483,7 +499,7 @@ npm run build
 
 ## 安全建议
 
-- 管理面板没有内置登录鉴权，生产环境请仅暴露给内网、VPN，或在前面增加可信反代认证。
+- 使用专用管理域名和 HTTPS 或 VPN，禁止将面板直接暴露到公网。Cookie 不按端口隔离，不要与不可信服务共用主机名。
 - 不要把 `2019` Caddy Admin API 暴露到公网。
 - DNS、ACME、DigitalPlat、DNSHE、推送渠道等凭据都保存在 `/config`，请保护好该目录并定期备份。
 - 使用 HTTP-01 时，确认 80 端口对外可达；无法开放 80/443 的环境建议使用 DNS-01。

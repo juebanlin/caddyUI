@@ -2,6 +2,7 @@
 # and overlay freshly built UI + backend API artifacts.
 
 FROM alpine:3.20
+COPY LICENSE /usr/share/licenses/caddy-ui/LICENSE
 RUN sed -i 's|dl-cdn.alpinelinux.org|mirrors.aliyun.com|g' /etc/apk/repositories \
     && apk add --no-cache ca-certificates mailcap tzdata \
     && mkdir -p /data/caddy /config/caddy /config/sites /etc/caddy/global.d /srv/ui

@@ -31,7 +31,7 @@ function buildUrl({ url, params }: BuildUrlArgs) {
 }
 
 function buildAuthHeader(): Record<string, string> | undefined {
-	return {};
+	return { "X-Caddy-UI": "1" };
 }
 
 function buildBody(data?: Record<string, any>): string | undefined {
@@ -41,6 +41,7 @@ function buildBody(data?: Record<string, any>): string | undefined {
 }
 
 async function processResponse(response: Response) {
+	if (response.status === 401) window.location.reload();
 	const text = await response.text();
 	let payload: any = null;
 	if (text) {
@@ -81,6 +82,7 @@ export async function get(args: GetArgs, abortController?: AbortController) {
 export async function download({ url, params }: GetArgs, filename = "download.file") {
 	const headers = buildAuthHeader();
 	const res = await fetch(buildUrl({ url, params }), { headers });
+	if (res.status === 401) window.location.reload();
 	if (!res.ok) {
 		const text = await res.text();
 		throw new Error(text || res.statusText);

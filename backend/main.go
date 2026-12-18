@@ -525,7 +525,11 @@ func main() {
 		log.Printf("warn: startup migrate failed: %v", err)
 	}
 
-	mux := newAPIMux()
+	auth, err := newPanelAuth(filepath.Dir(settingsPath))
+	if err != nil {
+		log.Fatalf("panel authentication: %v", err)
+	}
+	mux := auth.protect(newAPIMux())
 
 	log.Printf("caddy-api listening on %s", listen)
 	go listenCaddyLogs()

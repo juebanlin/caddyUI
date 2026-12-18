@@ -1,7 +1,5 @@
 {
-    admin 0.0.0.0:2019 {
-        origins *
-    }
+    admin 127.0.0.1:2019
     metrics
     # 把 TLS 签发相关日志单独推一份到 caddy-api（127.0.0.1:9002）
     # caddy-api 解析后写 last_error/last_error_at 到 site JSON，UI 直接展示
@@ -29,6 +27,7 @@
 
 # ========== 管理面板 ==========
 :8888 {
+    header X-Frame-Options DENY
     # 站点管理后端，strip /api 前缀
     handle_path /api/* {
         reverse_proxy 127.0.0.1:9001

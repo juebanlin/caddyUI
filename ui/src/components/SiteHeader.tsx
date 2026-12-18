@@ -1,4 +1,5 @@
 import { LogPanel, NavLink, ThemeSwitcher } from "src/components";
+import { PanelAccount } from "src/PanelLogin";
 import styles from "./SiteHeader.module.css";
 
 export function SiteHeader() {
@@ -31,6 +32,7 @@ export function SiteHeader() {
 					</NavLink>
 				</div>
 				<div className="navbar-nav flex-row order-md-last">
+					<PanelAccount />
 					<div className="d-none d-md-flex">
 						<div className="nav-item d-flex flex-row align-items-center">
 							<LogPanel />

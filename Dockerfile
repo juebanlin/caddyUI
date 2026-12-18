@@ -76,6 +76,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 
 # ===== 阶段4：最终运行镜像（裸 alpine，避免继承 caddy:alpine 的 EXPOSE） =====
 FROM alpine:3.20
+COPY LICENSE /usr/share/licenses/caddy-ui/LICENSE
 RUN sed -i 's|dl-cdn.alpinelinux.org|mirrors.aliyun.com|g' /etc/apk/repositories \
     && apk add --no-cache ca-certificates mailcap tzdata \
     && mkdir -p /data/caddy /config/caddy /config/sites /etc/caddy/global.d /srv/ui
