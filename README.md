@@ -1,3 +1,7 @@
+> **非官方维护分支** · 基于 [jadylc/caddyUI](https://github.com/jadylc/caddyUI)（[MIT](LICENSE)，Copyright (c) 2024 caddy-ui contributors）。
+> 本分支增加管理面板认证和密码管理，收紧 Admin API 监听范围，并在发布镜像中附带许可声明。上游项目不负责本分支的构建或支持。
+> 示例镜像为预发布标签，请先确认 [Docker Hub](https://hub.docker.com/r/juebanlin/caddy-ui/tags) 已有对应版本。
+
 <p align="center">
   <img src="docs/readme-hero.png" alt="Caddy UI - 中文 Caddy Web 管理面板" width="860">
 </p>
@@ -94,7 +98,7 @@
 ```yaml
 services:
   caddy:
-    image: lc121a/caddy-ui:latest
+    image: juebanlin/caddy-ui:1.0.0-auth.1
     container_name: caddy-ui
     network_mode: host
     environment:
@@ -128,7 +132,7 @@ http://<服务器 IP>:8888/
 ```yaml
 services:
   caddy:
-    image: lc121a/caddy-ui:latest
+    image: juebanlin/caddy-ui:1.0.0-auth.1
     container_name: caddy-ui
     ports:
       - "8888:8888"     # 管理面板和 API
@@ -441,7 +445,7 @@ DigitalPlat / DNSHE API Key 不通过环境变量配置，请在界面的凭据�
 ## 从源码构建
 
 ```bash
-git clone https://github.com/jadylc/caddyUI.git
+git clone --branch codex/auth-image https://github.com/juebanlin/caddyUI.git
 cd caddyUI
 docker compose up -d --build
 ```

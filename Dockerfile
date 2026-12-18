@@ -7,6 +7,8 @@ COPY ui/package*.json ./
 RUN --mount=type=cache,target=/root/.npm npm ci
 COPY ui/ ./
 RUN npm run build
+COPY collect-notices.sh /tmp/collect-notices.sh
+RUN sh /tmp/collect-notices.sh /build/node_modules /notices
 
 # ===== 阶段2：编译带插件的 Caddy =====
 FROM --platform=$BUILDPLATFORM caddy:builder AS caddy-builder
@@ -29,6 +31,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     && cd /tmp && rm -rf /tmp/dnspod-src \
     && echo "=== patched dnspod provider ==="
 ENV GONOSUMCHECK=github.com/caddy-dns/dnspod GONOSUMDB=github.com/caddy-dns/dnspod
+COPY collect-notices.sh /tmp/collect-notices.sh
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
     GOOS=$TARGETOS GOARCH=$TARGETARCH xcaddy build --output /usr/bin/caddy \
@@ -54,8 +57,10 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     --with github.com/mholt/caddy-dynamicdns \
     --with golang.org/x/net/publicsuffix@latest \
     --with github.com/corazawaf/coraza-caddy/v2 \
+    && sh /tmp/collect-notices.sh /go/pkg/mod /notices \
+    && cp /usr/local/go/LICENSE /notices/Go-LICENSE \
     && echo "=== built caddy deps ===" \
-    && go version -m /usr/bin/caddy | grep -E 'golang.org/x/net|dnspod|corazawaf|huaweicloud|rfc2136|duckdns|dynu|namecheap|porkbun|desec|route53|hetzner|gandi|ovh|scaleway|linode|godaddy' || true
+    && (go version -m /usr/bin/caddy | grep -E 'golang.org/x/net|dnspod|corazawaf|huaweicloud|rfc2136|duckdns|dynu|namecheap|porkbun|desec|route53|hetzner|gandi|ovh|scaleway|linode|godaddy' || true)
 
 # ===== 阶段3：编译 site 管理 API（Go 静态二进制） =====
 FROM --platform=$BUILDPLATFORM golang:1.22-alpine AS api-builder
@@ -69,13 +74,21 @@ WORKDIR /build
 COPY backend/go.mod ./
 RUN --mount=type=cache,target=/go/pkg/mod go mod download
 COPY backend/ ./
+COPY collect-notices.sh /tmp/collect-notices.sh
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build \
-    -ldflags="-s -w -X main.appVersion=${APP_VERSION}" -o /caddy-api .
+    -ldflags="-s -w -X main.appVersion=${APP_VERSION}" -o /caddy-api . \
+    && sh /tmp/collect-notices.sh /go/pkg/mod /notices \
+    && cp /usr/local/go/LICENSE /notices/Go-LICENSE
 
 # ===== 阶段4：最终运行镜像（裸 alpine，避免继承 caddy:alpine 的 EXPOSE） =====
 FROM alpine:3.20
+LABEL org.opencontainers.image.source="https://github.com/juebanlin/caddyUI" \
+      org.opencontainers.image.description="Unofficial fork of jadylc/caddyUI with panel authentication"
+COPY --from=ui-builder /notices/ /usr/share/licenses/caddy-ui/npm/
+COPY --from=caddy-builder /notices/ /usr/share/licenses/caddy-ui/caddy/
+COPY --from=api-builder /notices/ /usr/share/licenses/caddy-ui/api/
 COPY LICENSE /usr/share/licenses/caddy-ui/LICENSE
 RUN sed -i 's|dl-cdn.alpinelinux.org|mirrors.aliyun.com|g' /etc/apk/repositories \
     && apk add --no-cache ca-certificates mailcap tzdata \
