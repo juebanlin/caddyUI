@@ -47,18 +47,16 @@ export default function PanelAccessSettings() {
 		setSaved(false);
 		setSaving(true);
 		try {
-			await api.put({ url: "/caddy/panel-access", data: config });
+			const result: AccessStatus = await api.put({ url: "/caddy/panel-access", data: config });
 			setSaved(true);
-			setStatus((old) =>
-				old ? { ...old, warning: "", certificateSource: config.certificateId ? "selected" : "internal" } : old,
-			);
+			setStatus(result);
 		} catch (e) {
 			setError((e as Error).message + "；若连接已断开，请检查新入口或通过 SSH 查看容器日志。");
 		} finally {
 			setSaving(false);
 		}
 	};
-	const host = config?.host === "localhost" ? window.location.hostname : config?.host;
+	const host = !config?.host || config.host === "localhost" ? window.location.hostname : config.host;
 	const urlHost = host?.includes(":") && !host.startsWith("[") ? `[${host}]` : host;
 	return (
 		<div className="card mt-4">
@@ -156,12 +154,13 @@ export default function PanelAccessSettings() {
 									</div>
 								</div>
 								<label className="form-label" htmlFor="panel-host">
-									HTTPS 访问域名或 IP（不含协议和端口）
+									HTTPS 访问域名或 IP（可选，不含协议和端口）
 								</label>
 								<input
 									id="panel-host"
 									className="form-control mb-3"
 									value={config.host}
+									placeholder="留空使用默认内部证书；也可单独选择已有证书"
 									onChange={(e) => update("host", e.target.value)}
 								/>
 								<label className="form-label" htmlFor="panel-cert">
@@ -187,7 +186,8 @@ export default function PanelAccessSettings() {
 										)}
 								</select>
 								<p className="text-secondary">
-									引用证书须匹配访问名称。续期后自动重新加载；证书删除、过期或损坏时回退内部证书，不降级
+									访问名称与证书独立，可留空或不匹配；浏览器仍会校验实际访问地址，不匹配时会提示证书错误。
+									续期后自动重新加载；证书删除、过期或损坏时回退内部证书，不降级
 									HTTP。内部 CA 位于 /config/panel/root.crt，请核实后导入信任；私钥不可分享。
 								</p>
 							</>

@@ -1,7 +1,7 @@
 # Cloud：Linux 宿主机网络
 
 1. 将本目录的 docker-compose.yml 与 .env.example 放入 /data/caddy-ui，复制 .env.example 为 .env。
-2. 确认 CADDY_BASE_DIR 沿用原持久化目录，CADDY_UI_TLS_HOST 填实际访问域名或 IP。默认仅 HTTPS 8443，内部证书。
+2. 确认 CADDY_BASE_DIR 沿用原持久化目录，CADDY_UI_TLS_HOST 可留空，或填实际访问域名 / IP。默认仅 HTTPS 8443，内部证书。
 3. 停用占用相同端口的旧系统 Caddy，执行 docker compose config -q，再执行 docker compose up -d。
 4. 使用 docker inspect -f '{{.HostConfig.NetworkMode}}' app_caddy_ui_node 验证输出 host。访问 https://服务器地址:8443/。
 

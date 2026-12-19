@@ -1,9 +1,9 @@
 # 场景：Linux 云主机；后台 HTTPS，反代可直连宿主机 127.0.0.1。
-# 部署：复制 .env.example 为 .env，填写访问名称，再 docker compose up -d。
+# 部署：复制 .env.example 为 .env，按需填写配置，再 docker compose up -d。
 name: app_caddy_ui
 services:
   caddy-ui:
-    image: '${CADDY_UI_IMAGE:-juebanlin/caddy-ui:1.1.0}'
+    image: '${CADDY_UI_IMAGE:-juebanlin/caddy-ui:1.1.1}'
     container_name: app_caddy_ui_node
     restart: always
     stop_grace_period: 30s
@@ -16,7 +16,7 @@ services:
       CADDY_UI_HTTP_PORT: '${CADDY_UI_HTTP_PORT:-8888}'
       CADDY_UI_HTTPS_BIND: '${CADDY_UI_HTTPS_BIND:-0.0.0.0}'
       CADDY_UI_HTTPS_PORT: '${CADDY_UI_HTTPS_PORT:-8443}'
-      CADDY_UI_TLS_HOST: '${CADDY_UI_TLS_HOST:-localhost}'
+      CADDY_UI_TLS_HOST: '${CADDY_UI_TLS_HOST:-}'
       CADDY_UI_RECOVERY_HTTP: '${CADDY_UI_RECOVERY_HTTP:-0}'
     volumes:
       # 保留原目录，升级时不要删除 data/config。

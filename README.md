@@ -1,6 +1,6 @@
 > **非官方维护分支** · 基于 [jadylc/caddyUI](https://github.com/jadylc/caddyUI)（[MIT](LICENSE)，Copyright (c) 2024 caddy-ui contributors）。
 > 本分支增加管理面板认证和密码管理，收紧 Admin API 监听范围，并在发布镜像中附带许可声明。上游项目不负责本分支的构建或支持。
-> 推荐固定使用 [Docker Hub](https://hub.docker.com/r/juebanlin/caddy-ui/tags) 镜像 `juebanlin/caddy-ui:1.1.0`。`latest` 跟随本分支的正式版。
+> 推荐固定使用 [Docker Hub](https://hub.docker.com/r/juebanlin/caddy-ui/tags) 镜像 `juebanlin/caddy-ui:1.1.1`。`latest` 跟随本分支的正式版。
 > **部署配置**：[cloud（Linux host 网络）](deploy/cloud/) · [lan（外部网络独立 IP）](deploy/lan/) · [初始化、证书与救援说明](deploy/README.md)。两套示例均提供带注释的 `docker-compose.yml` 和 `.env.example`。
 
 <p align="center">
@@ -101,7 +101,7 @@
 ```yaml
 services:
   caddy:
-    image: juebanlin/caddy-ui:1.1.0
+    image: juebanlin/caddy-ui:1.1.1
     container_name: caddy-ui
     network_mode: host
     environment:
@@ -135,7 +135,7 @@ https://<服务器 IP>:8443/
 ```yaml
 services:
   caddy:
-    image: juebanlin/caddy-ui:1.1.0
+    image: juebanlin/caddy-ui:1.1.1
     container_name: caddy-ui
     ports:
       - "127.0.0.1:8888:8888" # 可选 HTTP 管理面板

@@ -21,11 +21,17 @@ import (
 func setupPanelAccess(t *testing.T) {
 	t.Helper()
 	withTempRuntimePaths(t, t.TempDir())
-	oldReload, oldMeta, oldDir := panelReload, customCertMeta, customCertsDir
+	oldReload, oldMeta, oldDir, oldAdmin := panelReload, customCertMeta, customCertsDir, panelAdminAddress
 	panelReload = func() error { return nil }
 	customCertMeta = filepath.Join(filepath.Dir(settingsPath), "custom.json")
 	customCertsDir = filepath.Join(filepath.Dir(settingsPath), "custom")
-	t.Cleanup(func() { panelReload = oldReload; customCertMeta = oldMeta; customCertsDir = oldDir })
+	panelAdminAddress = fmt.Sprintf("127.0.0.1:%d", panelFreePort(t))
+	t.Cleanup(func() {
+		panelReload = oldReload
+		customCertMeta = oldMeta
+		customCertsDir = oldDir
+		panelAdminAddress = oldAdmin
+	})
 	for _, key := range []string{"CADDY_UI_ADMIN_MODE", "CADDY_UI_HTTP_BIND", "CADDY_UI_HTTPS_BIND", "CADDY_UI_HTTP_PORT", "CADDY_UI_HTTPS_PORT", "CADDY_UI_TLS_HOST", "CADDY_UI_RECOVERY_HTTP"} {
 		t.Setenv(key, "")
 	}
@@ -325,18 +331,13 @@ func TestPanelAccessRealCaddy(t *testing.T) {
 	})}
 	go apiServer.Serve(listener)
 	t.Cleanup(func() { apiServer.Close() })
-	admin := fmt.Sprintf("127.0.0.1:%d", panelFreePort(t))
-	caddyAdmin = "http://" + admin
-	root := fmt.Sprintf("{\n admin %s\n}\nimport %q\n", admin, filepath.ToSlash(panelListenerPath()))
-	if err := os.WriteFile(caddyfile, []byte(root), 0600); err != nil {
-		t.Fatal(err)
-	}
+	t.Setenv("PATH", filepath.Dir(bin)+string(os.PathListSeparator)+os.Getenv("PATH"))
 	logfile, err := os.Create(filepath.Join(panelDir(), "test.log"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer logfile.Close()
-	cmd := exec.Command(bin, "run", "--config", caddyfile, "--adapter", "caddyfile")
+	cmd := exec.Command(bin, "run", "--config", panelCaddyfilePath(), "--adapter", "caddyfile")
 	cmd.Stdout = logfile
 	cmd.Stderr = logfile
 	cmd.Env = append(os.Environ(), "XDG_DATA_HOME="+panelDir(), "XDG_CONFIG_HOME="+panelDir())
@@ -361,13 +362,7 @@ func TestPanelAccessRealCaddy(t *testing.T) {
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	panelReload = func() error {
-		out, err := exec.Command(bin, "reload", "--config", caddyfile, "--adapter", "caddyfile", "--address", admin).CombinedOutput()
-		if err != nil {
-			return fmt.Errorf("reload: %s: %w", out, err)
-		}
-		return nil
-	}
+	panelReload = reloadPanelCaddy
 	c.Mode = "https"
 	if err := commitPanelAccess(c, true); err != nil {
 		t.Fatal(err)

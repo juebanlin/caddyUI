@@ -5,6 +5,7 @@ package main
 // listener, while missing/expired user certificates fall back to local TLS.
 import (
 	"bytes"
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -23,6 +24,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -47,14 +49,37 @@ type panelAccessStatus struct {
 }
 
 var panelAccessMu sync.Mutex
-var panelReload = validateAndReloadCaddy
+var panelReload = reloadPanelCaddy
+
+// A separate process, storage and admin socket are essential: Caddy shares its
+// certificate cache across listeners in one process. A manual panel certificate
+// must never suppress business ACME issuance or be selected on a business port.
+var panelAdminAddress = "unix//tmp/caddy-ui-panel-admin.sock"
+
+func panelCaddyfilePath() string { return filepath.Join(panelDir(), "Caddyfile") }
+
+func renderPanelCaddyfile() []byte {
+	return []byte(fmt.Sprintf("{\n    admin %s\n    auto_https off\n    persist_config off\n    storage file_system {\n        root %q\n    }\n}\n\nimport %q\n", panelAdminAddress, filepath.ToSlash(filepath.Join(panelDir(), "storage")), filepath.ToSlash(panelListenerPath())))
+}
+
+func reloadPanelCaddy() error {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	// Caddy's /load is transactional; invalid configuration leaves the old
+	// listener active. This address is never the business admin endpoint.
+	cmd := exec.CommandContext(ctx, "caddy", "reload", "--config", panelCaddyfilePath(), "--adapter", "caddyfile", "--address", panelAdminAddress)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("panel reload: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
 
 func panelDir() string          { return filepath.Join(filepath.Dir(settingsPath), "panel") }
 func panelAccessPath() string   { return filepath.Join(panelDir(), "access.json") }
 func panelListenerPath() string { return filepath.Join(panelDir(), "listener.conf") }
 
 func defaultPanelAccess() panelAccess {
-	return panelAccess{Mode: "https", HTTPBind: "0.0.0.0", HTTPPort: 8888, HTTPSBind: "0.0.0.0", HTTPSPort: 8443, Host: "localhost"}
+	return panelAccess{Mode: "https", HTTPBind: "0.0.0.0", HTTPPort: 8888, HTTPSBind: "0.0.0.0", HTTPSPort: 8443}
 }
 func validatePanelAccess(c panelAccess) error {
 	if c.Mode != "http" && c.Mode != "https" && c.Mode != "mixed" {
@@ -76,10 +101,10 @@ func validatePanelAccess(c panelAccess) error {
 	if c.CertificateID < 0 {
 		return errors.New("证书 ID 无效")
 	}
-	if c.Host == "" || len(c.Host) > 253 || strings.ContainsAny(c.Host, "\"/ :{};\t\r\n") && net.ParseIP(c.Host) == nil {
+	if len(c.Host) > 253 || strings.ContainsAny(c.Host, "\"/ :{};\t\r\n") && net.ParseIP(c.Host) == nil {
 		return errors.New("访问名称须为单个域名或 IP，不含协议、端口或通配符")
 	}
-	if net.ParseIP(c.Host) == nil {
+	if c.Host != "" && net.ParseIP(c.Host) == nil {
 		for _, label := range strings.Split(c.Host, ".") {
 			if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
 				return errors.New("访问域名无效")
@@ -140,7 +165,10 @@ func initializePanelAccess() error {
 	if err != nil {
 		return err
 	}
-	return writePanelSecret(panelListenerPath(), conf)
+	if err := writePanelSecret(panelListenerPath(), conf); err != nil {
+		return err
+	}
+	return writePanelSecret(panelCaddyfilePath(), renderPanelCaddyfile())
 }
 func loadPanelAccess() (panelAccess, error) {
 	c, err := readPanelAccess()
@@ -198,8 +226,10 @@ func panelCertificatePair(certFile, keyFile, host string) ([]byte, []byte, *x509
 	if time.Now().Before(leaf.NotBefore) || !time.Now().Before(leaf.NotAfter) {
 		return nil, nil, nil, errors.New("证书未生效或已过期")
 	}
-	if err = leaf.VerifyHostname(host); err != nil {
-		return nil, nil, nil, err
+	if host != "" {
+		if err = leaf.VerifyHostname(host); err != nil {
+			return nil, nil, nil, err
+		}
 	}
 	return certPEM, keyPEM, leaf, nil
 }
@@ -228,6 +258,9 @@ func storePanelPair(certPEM, keyPEM []byte) (string, string, error) {
 }
 
 func localPanelPair(host string) (string, string, error) {
+	if host == "" {
+		host = "localhost"
+	}
 	// Persist a local CA, and renew its leaf automatically. Never request ACME
 	// certificates for the management endpoint merely because it was enabled.
 	caCertFile, caKeyFile := filepath.Join(panelDir(), "root.crt"), filepath.Join(panelDir(), "root.key")
@@ -311,7 +344,7 @@ func selectedPanelPair(c panelAccess) (string, string, error) {
 	}
 	for _, rec := range mustLoadCustomCertRecords() {
 		if rec.ID == c.CertificateID {
-			cp, kp, _, err := panelCertificatePair(rec.CertFile, rec.KeyFile, c.Host)
+			cp, kp, _, err := panelCertificatePair(rec.CertFile, rec.KeyFile, "")
 			if err != nil {
 				return "", "", err
 			}
@@ -331,7 +364,7 @@ func selectedPanelPair(c panelAccess) (string, string, error) {
 		if err != nil || info.IsDir() || !strings.HasSuffix(path, ".crt") || !allowed[strings.ToLower(filepath.Base(filepath.Dir(path)))] {
 			return nil
 		}
-		cb, kb, leaf, e := panelCertificatePair(path, strings.TrimSuffix(path, ".crt")+".key", c.Host)
+		cb, kb, leaf, e := panelCertificatePair(path, strings.TrimSuffix(path, ".crt")+".key", "")
 		if e == nil && (best == nil || leaf.NotAfter.After(best.NotAfter)) {
 			best = leaf
 			cp = cb
@@ -340,7 +373,7 @@ func selectedPanelPair(c panelAccess) (string, string, error) {
 		return nil
 	})
 	if best == nil {
-		return "", "", errors.New("引用证书文件不可用、过期或与访问名称不匹配")
+		return "", "", errors.New("引用证书文件不可用或已过期")
 	}
 	return storePanelPair(cp, kp)
 }
@@ -395,6 +428,11 @@ func renderPanelAccess(c panelAccess, strict bool) ([]byte, string, string, erro
 			} else {
 				cf, kf = sc, sk
 				source = "selected"
+				if c.Host != "" {
+					if _, _, _, e := panelCertificatePair(cf, kf, c.Host); e != nil {
+						warning = "引用证书与访问名称不匹配；已使用该证书，但浏览器访问时可能报告名称不匹配"
+					}
+				}
 			}
 		}
 		fmt.Fprintf(&b, "https://:%d {\n    bind %s\n    tls %q %q\n", c.HTTPSPort, c.HTTPSBind, filepath.ToSlash(cf), filepath.ToSlash(kf))
@@ -482,7 +520,8 @@ func panelAccessHandler(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), 400)
 			return
 		}
-		writeJSON(w, 200, c)
+		_, source, warning, _ := renderPanelAccess(effectivePanelAccess(c), false)
+		writeJSON(w, 200, panelAccessStatus{c, warning, source, panelRecovery()})
 	default:
 		http.Error(w, "method not allowed", 405)
 	}
@@ -604,7 +643,32 @@ func checkPanelEndpoint(c panelAccess, secure bool) error {
 		if !pool.AppendCertsFromPEM(cp) {
 			return errors.New("invalid health certificate")
 		}
-		transport.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: pool, ServerName: c.Host}
+		block, _ := pem.Decode(cp)
+		if block == nil {
+			return errors.New("invalid health certificate PEM")
+		}
+		expected, err := x509.ParseCertificate(block.Bytes)
+		if err != nil {
+			return err
+		}
+		// The configured access name is optional and may deliberately differ.
+		// Pin the exact configured leaf AND validate its chain/time/EKU instead
+		// of using hostname validation for this local process-health probe.
+		transport.TLSClientConfig = &tls.Config{
+			MinVersion: tls.VersionTLS12, ServerName: c.Host,
+			InsecureSkipVerify: true, // verified below; not an unverified TLS client
+			VerifyConnection: func(cs tls.ConnectionState) error {
+				if len(cs.PeerCertificates) == 0 || !bytes.Equal(cs.PeerCertificates[0].Raw, expected.Raw) {
+					return errors.New("panel health certificate does not match configured certificate")
+				}
+				intermediates := x509.NewCertPool()
+				for _, cert := range cs.PeerCertificates[1:] {
+					intermediates.AddCert(cert)
+				}
+				_, err := expected.Verify(x509.VerifyOptions{Roots: pool, Intermediates: intermediates})
+				return err
+			},
+		}
 	}
 	if bind == "0.0.0.0" {
 		bind = "127.0.0.1"
