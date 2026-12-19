@@ -170,7 +170,14 @@ export default function TableWrapper() {
 							title: <T id="object.delete" tData={{ object: "certificate" }} />,
 							onConfirm: () => handleDelete(id),
 							invalidations: [["certificates"], ["certificate", id]],
-							children: <T id="object.delete.content" tData={{ object: "certificate" }} />,
+							children: (
+								<>
+									<T id="object.delete.content" tData={{ object: "certificate" }} />
+									<p className="mt-2 text-warning">
+										如果管理后台正在引用此证书，将先切回默认内部证书；浏览器可能提示证书不受信任。切换失败会取消删除。
+									</p>
+								</>
+							),
 						})
 					}
 				/>

@@ -507,6 +507,18 @@ var nameRe = regexp.MustCompile(`^[a-zA-Z0-9._-]+$`)
 var idRe = regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "-panel-init" {
+		if err := initializePanelAccess(); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "-panel-health" {
+		if err := checkPanelHealth(); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "-sync" {
 		if err := startupMigrate(); err != nil {
 			log.Fatalf("startup migrate: %v", err)
@@ -538,12 +550,14 @@ func main() {
 	go runDomainMonitorLoop()
 	// 观测告警巡检：定期评估运行观测数据，异常时推送通知。
 	go runObservabilityAlertLoop()
+	go runPanelAccessLoop()
 	log.Fatal(http.ListenAndServe(listen, mux))
 }
 
 // newAPIMux 创建并注册全部 HTTP 路由。
 func newAPIMux() *http.ServeMux {
 	mux := http.NewServeMux()
+	mux.HandleFunc("/caddy/panel-access", panelAccessHandler)
 	mux.HandleFunc("/sites", listSites)
 	mux.HandleFunc("/sites/", siteHandler)
 	mux.HandleFunc("/credentials", credentialsHandler)
@@ -1416,6 +1430,12 @@ func putSite(w http.ResponseWriter, r *http.Request, name string) {
 		return
 	}
 	s.Name = name
+	if cfg, err := loadPanelAccess(); err == nil {
+		if err := checkSitePanelPorts(s, effectivePanelAccess(cfg)); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+	}
 	if s.ChallengePref == "" {
 		s.ChallengePref = "http"
 	}
@@ -6004,6 +6024,10 @@ func certDeleteHandler(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, fmt.Sprintf("仍被反代引用：%s。请先删除对应反代或取消通配符勾选。", strings.Join(linked, ", ")), http.StatusBadRequest)
 		return
 	}
+	if err := detachPanelCertificate(0, body.Domain); err != nil {
+		http.Error(w, "后台证书回退失败，已取消删除："+err.Error(), http.StatusBadRequest)
+		return
+	}
 	removed, err := clearCertFiles(body.Domain)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -8499,9 +8523,31 @@ func npmCertificateItemHandler(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		for _, d := range cert.DomainNames {
-			_, _ = clearCertFiles(d)
-			deleteManagedCertPlaceholder(d)
+		if err := detachPanelCertificate(id, ""); err != nil {
+			http.Error(w, "后台证书回退失败，已取消删除："+err.Error(), http.StatusBadRequest)
+			return
+		}
+		if cert.Provider == "other" {
+			records, err := loadCustomCertRecords()
+			if err != nil {
+				http.Error(w, err.Error(), 500)
+				return
+			}
+			kept := records[:0]
+			for _, record := range records {
+				if record.ID != id {
+					kept = append(kept, record)
+				}
+			}
+			if err := saveJSONFile(customCertMeta, kept); err != nil {
+				http.Error(w, err.Error(), 500)
+				return
+			}
+		} else {
+			for _, d := range cert.DomainNames {
+				_, _ = clearCertFiles(d)
+				deleteManagedCertPlaceholder(d)
+			}
 		}
 		writeJSON(w, http.StatusOK, true)
 	default:
@@ -13462,8 +13508,13 @@ func fetchCaddyRuntimeExclusions() caddyRuntimeExclusions {
 }
 
 func isManagementHTTPServer(listeners []string) bool {
+	panel, err := loadPanelAccess()
+	if err == nil {
+		panel = effectivePanelAccess(panel)
+	}
 	for _, listener := range listeners {
-		if listenerPort(listener) == "8888" {
+		port, _ := strconv.Atoi(listenerPort(listener))
+		if (err == nil && panelUsesPort(panel, port)) || (err != nil && port == 8888) {
 			return true
 		}
 	}

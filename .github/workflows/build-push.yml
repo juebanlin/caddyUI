@@ -63,7 +63,7 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      - name: Test certificate handoff and HTTPS round trip in the built image
+      - name: Test site and panel TLS lifecycle in the built image
         env:
           IMAGE: docker.io/${{ secrets.DOCKERHUB_USERNAME }}/caddy-ui@${{ steps.image.outputs.digest }}
         run: |
@@ -74,7 +74,12 @@ jobs:
             --mount "type=bind,src=$RUNNER_TEMP/site-tests,dst=/tmp/site-tests,readonly" \
             --env CADDY_LIFECYCLE_BINARY=/usr/bin/caddy \
             --entrypoint /tmp/site-tests "$IMAGE" \
-            -test.v -test.timeout=90s -test.run '^TestSiteLifecycle' 2>&1 | tee "$RUNNER_TEMP/site-tests.log" || {
+            -test.v -test.timeout=120s -test.run '^(TestSiteLifecycle|TestPanel)' 2>&1 | tee "$RUNNER_TEMP/site-tests.log" || {
               echo "::error::$(grep -E 'site_lifecycle_test.go:|FAIL:|panic:|^Error:' "$RUNNER_TEMP/site-tests.log" | head -c 1400 | tr '\n' ' ')"
               exit 1
             }
+
+      - name: Test actual entrypoint and authenticated host-network panel
+        env:
+          IMAGE: docker.io/${{ secrets.DOCKERHUB_USERNAME }}/caddy-ui@${{ steps.image.outputs.digest }}
+        run: python3 .github/panel_smoke.py

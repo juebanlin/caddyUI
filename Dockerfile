@@ -117,5 +117,5 @@ RUN chmod +x /entrypoint.sh
 # Caddy 默认存储位置
 ENV XDG_CONFIG_HOME=/config XDG_DATA_HOME=/data TZ=Asia/Shanghai
 
-EXPOSE 8888
+EXPOSE 8888 8443
 ENTRYPOINT ["/entrypoint.sh"]

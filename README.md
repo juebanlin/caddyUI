@@ -1,6 +1,7 @@
 > **非官方维护分支** · 基于 [jadylc/caddyUI](https://github.com/jadylc/caddyUI)（[MIT](LICENSE)，Copyright (c) 2024 caddy-ui contributors）。
 > 本分支增加管理面板认证和密码管理，收紧 Admin API 监听范围，并在发布镜像中附带许可声明。上游项目不负责本分支的构建或支持。
-> 推荐固定使用 [Docker Hub](https://hub.docker.com/r/juebanlin/caddy-ui/tags) 镜像 `juebanlin/caddy-ui:1.0.2`。`latest` 跟随本分支的正式版。
+> 推荐固定使用 [Docker Hub](https://hub.docker.com/r/juebanlin/caddy-ui/tags) 镜像 `juebanlin/caddy-ui:1.1.0`。`latest` 跟随本分支的正式版。
+> **部署配置**：[cloud（Linux host 网络）](deploy/cloud/) · [lan（外部网络独立 IP）](deploy/lan/) · [初始化、证书与救援说明](deploy/README.md)。两套示例均提供带注释的 `docker-compose.yml` 和 `.env.example`。
 
 <p align="center">
   <img src="docs/readme-hero.png" alt="Caddy UI - 中文 Caddy Web 管理面板" width="860">
@@ -36,7 +37,7 @@
 | 局域网设备 | 保存设备 MAC 地址，一键发送 Wake-on-LAN 唤醒包 |
 
 > [!IMPORTANT]
-> 管理面板默认启用单管理员登录。首次部署或从未启用认证的版本升级后，请按下文读取初始密码。面板 `8888` 为 HTTP，请仅在可信网络、VPN 或 HTTPS 入口后访问。
+> 管理面板默认启用单管理员登录。新安装默认 HTTPS `8443`，使用持久化内部 CA 证书；浏览器默认不信任，需要核实后导入 `config/panel/root.crt`。旧部署未显式指定初始化模式时保留 HTTP `8888`，可在系统设置中切换。HTTP 应仅通过 SSH 隧道或可信网络访问。
 
 ## 目录
 
@@ -91,7 +92,7 @@
 
 ## 快速开始
 
-[正式版 v1.0.2](https://github.com/juebanlin/caddyUI/releases/tag/v1.0.2) 修复了先签证书、再创建同域名 HTTPS 站点时的配置冲突，包含 v1.0.1 的 DNS-01 双路检查。升级前请备份并保留 `/config` 和 `/data` 挂载，已有证书无需重签。若需回退，可使用 `juebanlin/caddy-ui:1.0.1`。
+[v1.1.0](releases/1.1.0.md) 新增管理后台 HTTP / HTTPS / 混合模式、独立绑定 IP/端口、证书引用及自动回退。保留 v1.0.2 的站点证书生命周期修复和 DNS-01 双路检查。升级前备份并保留 `/config` 与 `/data`，已有业务证书无需重签。需要回退时使用 `juebanlin/caddy-ui:1.0.2`，恢复旧的端口发布配置。
 
 ### 方式一：Host 网络模式
 
@@ -100,7 +101,7 @@
 ```yaml
 services:
   caddy:
-    image: juebanlin/caddy-ui:1.0.2
+    image: juebanlin/caddy-ui:1.1.0
     container_name: caddy-ui
     network_mode: host
     environment:
@@ -124,7 +125,7 @@ docker compose up -d
 访问管理面板：
 
 ```text
-http://<服务器 IP>:8888/
+https://<服务器 IP>:8443/
 ```
 
 ### 方式二：桥接网络模式
@@ -134,10 +135,11 @@ http://<服务器 IP>:8888/
 ```yaml
 services:
   caddy:
-    image: juebanlin/caddy-ui:1.0.2
+    image: juebanlin/caddy-ui:1.1.0
     container_name: caddy-ui
     ports:
-      - "8888:8888"     # 管理面板和 API
+      - "127.0.0.1:8888:8888" # 可选 HTTP 管理面板
+      - "8443:8443"     # 默认 HTTPS 管理面板
       - "80:80"         # HTTP 业务流量和 ACME HTTP-01
       - "443:443"       # HTTPS 业务流量
       # - "11111:11111" # 自定义监听端口
@@ -171,11 +173,12 @@ docker exec caddy-ui cat /config/initial-admin-password
 
 | 端口 | 用途 | 是否建议公网暴露 |
 | --- | --- | --- |
-| `8888` | 管理面板和后端 API | 不建议，推荐仅内网/VPN 访问 |
+| `8443` | 默认 HTTPS 管理面板 | 按需开放，建议限制来源 IP |
+| `8888` | 可选 HTTP 管理面板 | 推荐仅本机/SSH 隧道访问 |
 | `80` | 业务 HTTP、ACME HTTP-01 验证 | 需要 HTTP-01 时必须公网可达 |
 | `443` | 业务 HTTPS | 按业务需要 |
 | `2019` | Caddy Admin API | 仅监听 127.0.0.1，不要对外映射 |
-| 自定义端口 | 反代多监听端口，例如 `11111`、`8443` | 按业务需要 |
+| 自定义端口 | 反代多监听端口，例如 `11111`，不要与管理端口冲突 | 按业务需要 |
 
 反代页面里的「监听端口」是 Caddy 容器内监听端口。例如填写：
 

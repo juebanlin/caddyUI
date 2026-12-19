@@ -26,12 +26,13 @@ const (
 
 // 单管理员。只持久化密码哈希，重启后所有会话失效。
 type panelAuth struct {
-	dir      string
-	mu       sync.Mutex
-	hash     []byte
-	sessions map[string]time.Time
-	failures int
-	retryAt  time.Time
+	dir            string
+	mu             sync.Mutex
+	hash           []byte
+	sessions       map[string]time.Time
+	secureSessions map[string]bool
+	failures       int
+	retryAt        time.Time
 }
 
 func panelToken() (string, error) {
@@ -61,7 +62,7 @@ func validPanelPassword(p string) bool {
 }
 
 func newPanelAuth(dir string) (*panelAuth, error) {
-	a := &panelAuth{dir: dir, sessions: make(map[string]time.Time)}
+	a := &panelAuth{dir: dir, sessions: make(map[string]time.Time), secureSessions: make(map[string]bool)}
 	path := filepath.Join(dir, passwordHashFile)
 	hash, err := os.ReadFile(path)
 	if err == nil {
@@ -117,11 +118,11 @@ func (a *panelAuth) protect(next http.Handler) http.Handler {
 			return
 		}
 		token := ""
-		if c, err := r.Cookie(panelCookie); err == nil {
+		if c, err := r.Cookie(panelCookieName(r)); err == nil {
 			token = c.Value
 		}
 		a.mu.Lock()
-		valid := time.Now().Before(a.sessions[token])
+		valid := time.Now().Before(a.sessions[token]) && a.secureSessions[token] == panelSecureRequest(r)
 		a.mu.Unlock()
 		if r.URL.Path == "/auth/session" && r.Method == http.MethodGet {
 			writeJSON(w, 200, map[string]bool{"authenticated": valid})
@@ -147,6 +148,7 @@ func (a *panelAuth) protect(next http.Handler) http.Handler {
 			}
 			a.mu.Lock()
 			delete(a.sessions, token)
+			delete(a.secureSessions, token)
 			a.mu.Unlock()
 			setPanelCookie(w, r, "")
 			w.WriteHeader(http.StatusNoContent)
@@ -156,13 +158,24 @@ func (a *panelAuth) protect(next http.Handler) http.Handler {
 	})
 }
 
+func panelSecureRequest(r *http.Request) bool {
+	return r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https"
+}
+
+func panelCookieName(r *http.Request) string {
+	if panelSecureRequest(r) {
+		return "__Secure-" + panelCookie
+	}
+	return panelCookie
+}
+
 func setPanelCookie(w http.ResponseWriter, r *http.Request, token string) {
 	maxAge := int(sessionTTL.Seconds())
 	if token == "" {
 		maxAge = -1
 	}
-	http.SetCookie(w, &http.Cookie{Name: panelCookie, Value: token, Path: "/api/", MaxAge: maxAge,
-		HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https"})
+	http.SetCookie(w, &http.Cookie{Name: panelCookieName(r), Value: token, Path: "/api/", MaxAge: maxAge,
+		HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: panelSecureRequest(r)})
 }
 
 func (a *panelAuth) passwordRequest(w http.ResponseWriter, r *http.Request, session string) {
@@ -205,6 +218,7 @@ func (a *panelAuth) passwordRequest(w http.ResponseWriter, r *http.Request, sess
 		}
 		a.hash = hash
 		clear(a.sessions)
+		clear(a.secureSessions)
 		setPanelCookie(w, r, "")
 		if err := os.Remove(filepath.Join(a.dir, initialPasswordFile)); err != nil && !errors.Is(err, os.ErrNotExist) {
 			w.Header().Set("X-Initial-Password-File", "remove-manually")
@@ -218,15 +232,18 @@ func (a *panelAuth) passwordRequest(w http.ResponseWriter, r *http.Request, sess
 		for key, expires := range a.sessions {
 			if !now.Before(expires) {
 				delete(a.sessions, key)
+				delete(a.secureSessions, key)
 			}
 		}
 		if len(a.sessions) >= 32 {
 			for key := range a.sessions {
 				delete(a.sessions, key)
+				delete(a.secureSessions, key)
 				break
 			}
 		}
 		a.sessions[token] = now.Add(sessionTTL)
+		a.secureSessions[token] = panelSecureRequest(r)
 		setPanelCookie(w, r, token)
 	}
 	w.WriteHeader(http.StatusNoContent)

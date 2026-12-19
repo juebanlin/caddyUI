@@ -5,6 +5,10 @@ set -e
 mkdir -p /config/sites /etc/caddy/global.d /config/caddy
 touch /config/caddy/caddy.log
 
+# Initialize the persistent management listener before Caddy starts. Invalid
+# settings must fail closed instead of silently starting a plaintext panel.
+caddy-api -panel-init
+
 # 同步写入文件和 Docker 日志，避免 Caddy 启动失败时只在卷内可见。
 tail -n 0 -F /config/caddy/caddy.log &
 

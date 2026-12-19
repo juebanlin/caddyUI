@@ -1,2 +1,4 @@
-patches/certmagic/*.sh text eol=lf
-patches/certmagic/*.go text eol=lf
+*.sh text eol=lf
+Caddyfile text eol=lf
+Dockerfile text eol=lf
+*.go text eol=lf
