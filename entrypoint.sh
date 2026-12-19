@@ -18,6 +18,19 @@ pids=""
 cleanup() {
     trap - EXIT INT TERM
     for pid in $pids; do kill -TERM "$pid" 2>/dev/null || true; done
+    # Bound graceful shutdown, including long-lived proxy connections. Leave
+    # room inside the documented Docker stop_grace_period of 30 seconds.
+    remaining=200
+    while [ "$remaining" -gt 0 ]; do
+        running=false
+        for pid in $pids; do
+            if kill -0 "$pid" 2>/dev/null; then running=true; fi
+        done
+        [ "$running" = true ] || break
+        sleep 0.1
+        remaining=$((remaining - 1))
+    done
+    for pid in $pids; do kill -KILL "$pid" 2>/dev/null || true; done
     for pid in $pids; do wait "$pid" 2>/dev/null || true; done
 }
 trap cleanup EXIT
@@ -35,6 +48,17 @@ pids="$pids $!"
 caddy run --config /etc/caddy/Caddyfile --adapter caddyfile >> /config/caddy/caddy.log 2>&1 &
 pids="$pids $!"
 
-# BusyBox ash supports wait -n. An unexpected clean child exit is also failure.
-wait -n $pids || true
-exit 1
+# Avoid relying on shell-specific wait -n PID-list semantics. Poll all children
+# so even an early startup exit is observed, including one reaped before a
+# wait -n could be entered.
+while :; do
+    for pid in $pids; do
+        if ! kill -0 "$pid" 2>/dev/null; then
+            echo "Supervised process $pid exited; stopping container" >&2
+            exit 1
+        fi
+    done
+    # Waiting on an asynchronous sleep lets TERM/INT interrupt promptly.
+    sleep 1 &
+    wait "$!" || true
+done

@@ -120,18 +120,47 @@ with tempfile.TemporaryDirectory() as temp:
         assert request(True, "GET", "/api/caddy/panel-access", cookie=secure_cookie)[0] == 401
         assert request(True, "POST", "/api/auth/login", credentials)[0] == 204
         assert peer(19443, ssl._create_unverified_context()) == business_cert
-        # Supervision must not leave a half-working container after either
-        # Caddy instance exits. Stop only the panel via its private admin socket.
-        # The container may finish before the exec client receives its reply.
-        subprocess.run(["docker", "exec", name, "caddy", "stop", "--address", "unix//tmp/caddy-ui-panel-admin.sock"], capture_output=True)
-        for attempt in range(20):
-            if docker("inspect", "--format", "{{.State.Running}}", name) == "false":
-                break
-            time.sleep(0.5)
-        else:
-            raise RuntimeError("container did not stop after panel process exited")
-        assert docker("inspect", "--format", "{{.State.ExitCode}}", name) == "1"
-        print("PASS: real image host network, TLS trust, login, scheme isolation, spoof rejection, mode change, restart persistence, same-name automatic business TLS, Unix reload, process supervision")
+        def assert_stopped(reason, expected_code):
+            deadline = time.monotonic() + 30
+            while time.monotonic() < deadline:
+                if docker("inspect", "--format", "{{.State.Running}}", name) == "false":
+                    break
+                time.sleep(0.25)
+            else:
+                subprocess.run(["docker", "exec", name, "ps"], check=False)
+                raise RuntimeError(f"container did not stop after {reason}")
+            code = docker("inspect", "--format", "{{.State.ExitCode}}", name)
+            assert code == str(expected_code), (reason, code, expected_code)
+
+        def start_healthy():
+            docker("start", name)
+            for attempt in range(30):
+                result = subprocess.run(["docker", "exec", name, "caddy-api", "-panel-health"], capture_output=True)
+                if result.returncode == 0:
+                    return
+                time.sleep(1)
+            raise RuntimeError("panel did not recover after supervised exit")
+
+        # Cover either Caddy instance and the API: a clean child exit is also
+        # unexpected. The container can exit before exec receives its reply.
+        for role, command in (
+            ("panel", ["caddy", "stop", "--address", "unix//tmp/caddy-ui-panel-admin.sock"]),
+            ("business", ["caddy", "stop", "--address", "127.0.0.1:2019"]),
+            ("API", ["sh", "-c", "kill -TERM $(pidof caddy-api)"]),
+        ):
+            result = subprocess.run(["docker", "exec", name, *command], capture_output=True, text=True)
+            print(f"Stopped {role}: exec status {result.returncode}", flush=True)
+            assert_stopped(f"{role} process exited", 1)
+            start_healthy()
+
+        # Also cover external TERM and an immediate startup failure.
+        subprocess.run(["docker", "exec", "-i", name, "sh", "-c", "cat > /config/sites/broken.conf"],
+                       input=":19444 {\n definitely_invalid_directive\n}\n", text=True, check=True)
+        docker("stop", "--time", "30", name)
+        assert_stopped("normal Docker stop", 0)
+        docker("start", name)
+        assert_stopped("invalid business config at startup", 1)
+        print("PASS: real image host network, TLS trust, login, scheme isolation, spoof rejection, mode change, restart persistence, same-name automatic business TLS, Unix reload, all-service supervision, graceful stop, immediate startup failure")
     except Exception:
         subprocess.run(["docker", "logs", "--tail", "100", name], check=False)
         raise
