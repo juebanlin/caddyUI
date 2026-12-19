@@ -45,5 +45,5 @@ jobs:
         run: |
           set -euo pipefail
           gh release create "$GITHUB_REF_NAME" --verify-tag \
-            --title "Caddy UI $GITHUB_REF_NAME · 管理面板认证版" \
+            --title "Caddy UI $GITHUB_REF_NAME" \
             --notes-file "releases/${GITHUB_REF_NAME#v}.md"

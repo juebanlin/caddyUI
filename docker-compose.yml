@@ -1,6 +1,6 @@
 services:
   caddy:
-    image: ${CADDY_UI_IMAGE:-juebanlin/caddy-ui:1.0.0}
+    image: ${CADDY_UI_IMAGE:-juebanlin/caddy-ui:1.0.1}
     container_name: caddy-ui
     ports:
       - "8888:8888"     # 管理面板和 API

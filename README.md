@@ -1,6 +1,6 @@
 > **非官方维护分支** · 基于 [jadylc/caddyUI](https://github.com/jadylc/caddyUI)（[MIT](LICENSE)，Copyright (c) 2024 caddy-ui contributors）。
 > 本分支增加管理面板认证和密码管理，收紧 Admin API 监听范围，并在发布镜像中附带许可声明。上游项目不负责本分支的构建或支持。
-> 推荐固定使用 [Docker Hub](https://hub.docker.com/r/juebanlin/caddy-ui/tags) 镜像 `juebanlin/caddy-ui:1.0.0`。`latest` 跟随本分支的正式版。
+> 推荐固定使用 [Docker Hub](https://hub.docker.com/r/juebanlin/caddy-ui/tags) 镜像 `juebanlin/caddy-ui:1.0.1`。`latest` 跟随本分支的正式版。
 
 <p align="center">
   <img src="docs/readme-hero.png" alt="Caddy UI - 中文 Caddy Web 管理面板" width="860">
@@ -91,7 +91,7 @@
 
 ## 快速开始
 
-[正式版 v1.0.0](https://github.com/juebanlin/caddyUI/releases/tag/v1.0.0) 直接沿用已经验证的 `1.0.0-auth.1` 多架构镜像，面板可能仍显示 `v1.0.0-auth.1`。从该测试版切换时只需修改镜像标签，保留原来的 `/config` 和 `/data` 挂载即可。后续预发布版本不会更新 `latest`。
+[正式版 v1.0.1](https://github.com/juebanlin/caddyUI/releases/tag/v1.0.1) 改进 DNS-01 验证。升级时请保留原来的 `/config` 和 `/data` 挂载，不必重新申请现有证书。若需要回退，可固定使用 `juebanlin/caddy-ui:1.0.0`，其内置版本号为 `v1.0.0-auth.1`。
 
 ### 方式一：Host 网络模式
 
@@ -100,7 +100,7 @@
 ```yaml
 services:
   caddy:
-    image: juebanlin/caddy-ui:1.0.0
+    image: juebanlin/caddy-ui:1.0.1
     container_name: caddy-ui
     network_mode: host
     environment:
@@ -134,7 +134,7 @@ http://<服务器 IP>:8888/
 ```yaml
 services:
   caddy:
-    image: juebanlin/caddy-ui:1.0.0
+    image: juebanlin/caddy-ui:1.0.1
     container_name: caddy-ui
     ports:
       - "8888:8888"     # 管理面板和 API
