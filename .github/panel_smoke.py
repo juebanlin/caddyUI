@@ -37,7 +37,10 @@ with tempfile.TemporaryDirectory() as temp:
         else:
             raise RuntimeError("Panel did not become healthy")
 
-        context = ssl.create_default_context(cafile=str(root / "config/panel/root.crt"))
+        # Files created by the container are root-owned (private keys stay 0600).
+        # Read only public certificate/config data through docker exec.
+        ca_pem = docker("exec", name, "cat", "/config/panel/root.crt")
+        context = ssl.create_default_context(cadata=ca_pem)
 
         def request(secure, method, path, data=None, cookie=None, extra=None):
             conn = (http.client.HTTPSConnection("127.0.0.1", 18443, context=context, timeout=10)
@@ -71,7 +74,7 @@ with tempfile.TemporaryDirectory() as temp:
         config["mode"] = "https"
         assert request(True, "PUT", "/api/caddy/panel-access", config, secure_cookie)[0] == 200
         docker("exec", name, "caddy-api", "-panel-health")
-        original_ca = (root / "config/panel/root.crt").read_bytes()
+        original_ca = ca_pem
         docker("restart", name)
         for attempt in range(30):
             result = subprocess.run(["docker", "exec", name, "caddy-api", "-panel-health"], capture_output=True)
@@ -80,8 +83,8 @@ with tempfile.TemporaryDirectory() as temp:
             time.sleep(1)
         else:
             raise RuntimeError("Restarted panel did not become healthy")
-        assert json.loads((root / "config/panel/access.json").read_text())["mode"] == "https"
-        assert original_ca == (root / "config/panel/root.crt").read_bytes()
+        assert json.loads(docker("exec", name, "cat", "/config/panel/access.json"))["mode"] == "https"
+        assert original_ca == docker("exec", name, "cat", "/config/panel/root.crt")
         assert request(True, "GET", "/api/caddy/panel-access", cookie=secure_cookie)[0] == 401
         assert request(True, "POST", "/api/auth/login", credentials)[0] == 204
         print("PASS: real image host network, TLS trust, login, scheme isolation, spoof rejection, mode change, restart persistence")
@@ -90,3 +93,5 @@ with tempfile.TemporaryDirectory() as temp:
         raise
     finally:
         subprocess.run(["docker", "rm", "-f", name], check=False, capture_output=True)
+        # Restrict ownership repair to this freshly created test directory.
+        subprocess.run(["sudo", "chown", "-R", f"{os.getuid()}:{os.getgid()}", temp], check=True)

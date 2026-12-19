@@ -213,6 +213,11 @@ func storePanelPair(certPEM, keyPEM []byte) (string, string, error) {
 		return "", "", err
 	}
 	certFile, keyFile := filepath.Join(dir, "cert.pem"), filepath.Join(dir, "key.pem")
+	storedCert, certErr := os.ReadFile(certFile)
+	storedKey, keyErr := os.ReadFile(keyFile)
+	if certErr == nil && keyErr == nil && bytes.Equal(storedCert, certPEM) && bytes.Equal(storedKey, keyPEM) {
+		return certFile, keyFile, nil
+	}
 	if err := writePanelSecret(certFile, certPEM); err != nil {
 		return "", "", err
 	}
