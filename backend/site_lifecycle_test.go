@@ -51,7 +51,7 @@ func setupSiteLifecycle(t *testing.T) {
 			cmd.Dir = dir
 			cmd.Env = append(os.Environ(), "XDG_DATA_HOME="+dir, "XDG_CONFIG_HOME="+dir)
 			if out, err := cmd.CombinedOutput(); err != nil {
-				return fmt.Errorf("caddy validate: %s: %w", out, err)
+				return fmt.Errorf("caddy validate: %s: %w", strings.Join(strings.Fields(string(out)), " "), err)
 			}
 		}
 		return nil
@@ -222,7 +222,8 @@ func TestSiteLifecycleCertificateDates(t *testing.T) {
 
 func TestSiteLifecycleWildcardDeletion(t *testing.T) {
 	setupSiteLifecycle(t)
-	if err := saveCredentials([]Credential{{ID: "wild", Provider: "cloudflare", CFToken: "dummy"}}); err != nil {
+	// The Cloudflare module checks token length during offline validation.
+	if err := saveCredentials([]Credential{{ID: "wild", Provider: "cloudflare", CFToken: strings.Repeat("test", 10)}}); err != nil {
 		t.Fatal(err)
 	}
 	for _, label := range []string{"first", "second"} {
