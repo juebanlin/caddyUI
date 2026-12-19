@@ -59,7 +59,7 @@ const useSetStaticHost = () => {
 			}));
 			return () => queryClient.setQueryData(["static-host", values.id], previousObject);
 		},
-		onError: (_, __, rollback: any) => rollback(),
+		onError: (_, __, rollback) => rollback?.(),
 		onSuccess: async ({ id }: StaticHost) => {
 			queryClient.invalidateQueries({ queryKey: ["static-host", id] });
 			queryClient.invalidateQueries({ queryKey: ["static-hosts"] });

@@ -974,7 +974,7 @@ func TestRenderAllSiteConfsAvoidsDuplicateWildcardSiteAddresses(t *testing.T) {
 	}
 }
 
-func TestSyncWildcardPlaceholdersRemovesPlaceholderForRenderedWildcardSite(t *testing.T) {
+func TestSyncManagedPlaceholdersRetainsMetadataForRenderedWildcardSite(t *testing.T) {
 	tmp := t.TempDir()
 	oldSitesDir := sitesDir
 	sitesDir = tmp
@@ -1014,14 +1014,14 @@ func TestSyncWildcardPlaceholdersRemovesPlaceholderForRenderedWildcardSite(t *te
 		t.Fatalf("save standalone meta error = %v", err)
 	}
 
-	if _, err := syncWildcardPlaceholders(nil); err != nil {
-		t.Fatalf("syncWildcardPlaceholders error = %v", err)
+	if _, err := syncManagedPlaceholders(); err != nil {
+		t.Fatalf("syncManagedPlaceholders error = %v", err)
 	}
 	if _, err := os.Stat(conflictConf); !os.IsNotExist(err) {
 		t.Fatalf("conflict placeholder conf still exists, stat err = %v", err)
 	}
-	if _, err := os.Stat(conflictMeta); !os.IsNotExist(err) {
-		t.Fatalf("conflict placeholder meta still exists, stat err = %v", err)
+	if _, err := os.Stat(conflictMeta); err != nil {
+		t.Fatalf("conflict placeholder metadata was lost: %v", err)
 	}
 	if _, err := os.Stat(standaloneConf); err != nil {
 		t.Fatalf("standalone placeholder conf was removed: %v", err)

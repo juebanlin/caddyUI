@@ -682,10 +682,6 @@ func startupMigrate() error {
 	if err := recoverOrphanCertificateRequests(creds); err != nil {
 		return fmt.Errorf("recover orphan certificate requests: %w", err)
 	}
-	if backups, err := syncWildcardPlaceholders(creds); err != nil {
-		restoreBackups(backups)
-		return fmt.Errorf("sync wildcard placeholders: %w", err)
-	}
 
 	// 用最新凭据全量重新渲染 site .conf
 	if err := renderAllSiteConfs(creds); err != nil {
@@ -1524,90 +1520,30 @@ func putSite(w http.ResponseWriter, r *http.Request, name string) {
 		}
 	}
 
-	if err := checkDomainConflict(splitDomains(s.Domain), name); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-
 	if _, err := renderSite(s, creds); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 
-	confPath := filepath.Join(sitesDir, name+confSuffix)
-	metaPath := filepath.Join(sitesDir, name+metaSuffix)
-	oldConf, _ := os.ReadFile(confPath)
-	oldMeta, _ := os.ReadFile(metaPath)
-	rollbackSite := func() {
-		rollback(confPath, oldConf)
-		rollback(metaPath, oldMeta)
-		_ = renderAllSiteConfs(creds)
-	}
-
-	stampSiteForSave(&s, metaPath)
-	meta, _ := json.MarshalIndent(s, "", "  ")
-	if err := os.WriteFile(metaPath, meta, 0644); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	if err := renderAllSiteConfs(creds); err != nil {
-		rollbackSite()
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	if err := syncTrustedProxiesConf(); err != nil {
-		rollbackSite()
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-
-	backups, err := syncWildcardPlaceholders(creds)
-	if err != nil {
-		restoreBackups(backups)
-		rollbackSite()
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	if err := validateAndReloadCaddy(); err != nil {
-		restoreBackups(backups)
-		rollbackSite()
-		http.Error(w, "reload failed: "+err.Error(), http.StatusBadRequest)
+	stampSiteForSave(&s, filepath.Join(sitesDir, name+metaSuffix))
+	if err := commitSiteChange(name, &s, creds); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func deleteSite(w http.ResponseWriter, name string) {
-	confPath := filepath.Join(sitesDir, name+confSuffix)
-	metaPath := filepath.Join(sitesDir, name+metaSuffix)
-	oldConf, _ := os.ReadFile(confPath)
-	oldMeta, _ := os.ReadFile(metaPath)
-	os.Remove(confPath)
-	os.Remove(metaPath)
-
-	creds, _ := loadCredentials()
-	if err := syncTrustedProxiesConf(); err != nil {
-		rollback(confPath, oldConf)
-		rollback(metaPath, oldMeta)
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
+func deleteSite(w http.ResponseWriter, name string) bool {
+	creds, err := loadCredentials()
+	if err == nil {
+		err = commitSiteChange(name, nil, creds)
 	}
-	backups, err := syncWildcardPlaceholders(creds)
 	if err != nil {
-		restoreBackups(backups)
-		rollback(confPath, oldConf)
-		rollback(metaPath, oldMeta)
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	if err := validateAndReloadCaddy(); err != nil {
-		restoreBackups(backups)
-		rollback(confPath, oldConf)
-		rollback(metaPath, oldMeta)
-		http.Error(w, "reload failed: "+err.Error(), http.StatusBadRequest)
-		return
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return false
 	}
 	w.WriteHeader(http.StatusNoContent)
+	return true
 }
 
 // 通配符自动复用：扫描其他已存在的 wildcard 反代，若它们的父通配符与本次保存相同
@@ -1872,30 +1808,6 @@ func certDomainMatchesSite(domain string, s Site) bool {
 		}
 	}
 	return false
-}
-
-func listenAddressKey(value string) string {
-	host, port, ok := splitHostListenPort(value)
-	if ok {
-		return strings.ToLower(fmt.Sprintf("%s:%d", host, port))
-	}
-	return strings.ToLower(strings.TrimSpace(value))
-}
-
-func listenAddressKeys(domains []string, listenPort int) []string {
-	out := make([]string, 0, len(domains))
-	for _, d := range domains {
-		d = strings.TrimSpace(d)
-		if d == "" {
-			continue
-		}
-		if _, _, ok := splitHostListenPort(d); ok || listenPort <= 0 {
-			out = append(out, listenAddressKey(d))
-			continue
-		}
-		out = append(out, listenAddressKey(fmt.Sprintf("%s:%d", d, listenPort)))
-	}
-	return out
 }
 
 func certDomainNames(values []string) []string {
@@ -2182,55 +2094,38 @@ func normalizeForwardAuthConfig(cfg ForwardAuthConfig) (ForwardAuthConfig, error
 	return ForwardAuthConfig{Enabled: true, Provider: provider, Upstream: u.String(), URI: uri, CopyHeaders: copyHeaders}, nil
 }
 
-func collectClaimedDomains(excludeBaseName string) (map[string]string, error) {
-	out := map[string]string{}
-	entries, err := os.ReadDir(sitesDir)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return out, nil
-		}
-		return nil, err
-	}
-	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), metaSuffix) {
-			continue
-		}
-		baseName := strings.TrimSuffix(e.Name(), metaSuffix)
-		if baseName == excludeBaseName {
-			continue
-		}
-		data, err := os.ReadFile(filepath.Join(sitesDir, e.Name()))
-		if err != nil {
-			continue
-		}
-		var meta struct {
-			Domain string `json:"domain"`
-		}
-		if json.Unmarshal(data, &meta) != nil {
-			continue
-		}
-		var display string
-		if strings.HasPrefix(baseName, managedCertPrefix) {
-			continue
-		} else {
-			display = "反代 " + baseName
-		}
-		for _, d := range splitDomains(meta.Domain) {
-			out[listenAddressKey(d)] = display
+// A bare hostname and an explicit default listen port claim the same listener.
+func siteListenerKey(domain string, noTLS bool) string {
+	host, port, explicit := splitHostListenPort(domain)
+	if !explicit {
+		port = 443
+		if noTLS {
+			port = 80
 		}
 	}
-	return out, nil
+	return net.JoinHostPort(strings.ToLower(strings.TrimSuffix(host, ".")), strconv.Itoa(port))
 }
 
-func checkDomainConflict(domains []string, excludeBaseName string) error {
-	claimed, err := collectClaimedDomains(excludeBaseName)
+func checkDomainConflict(s Site) error {
+	sites, err := readAllSites()
 	if err != nil {
 		return err
 	}
-	for i, key := range listenAddressKeys(domains, 0) {
-		if owner, ok := claimed[key]; ok {
-			return fmt.Errorf("域名 %s 已被%s占用", domains[i], owner)
+	claimed := map[string]string{}
+	for _, other := range sites {
+		if other.Name == s.Name {
+			continue
 		}
+		for _, domain := range splitDomains(other.Domain) {
+			claimed[siteListenerKey(domain, other.NoTLS)] = other.Name
+		}
+	}
+	for _, domain := range splitDomains(s.Domain) {
+		key := siteListenerKey(domain, s.NoTLS)
+		if owner, ok := claimed[key]; ok {
+			return fmt.Errorf("监听地址 %s 已被站点 %s 占用", key, owner)
+		}
+		claimed[key] = s.Name
 	}
 	return nil
 }
@@ -5508,57 +5403,11 @@ func deleteManagedCertPlaceholder(domain string) {
 }
 
 func cleanupManagedCertConflicts() error {
-	sites, err := readAllSites()
+	backups, err := syncManagedPlaceholders()
 	if err != nil {
-		return err
+		restoreBackups(backups)
 	}
-	covered := map[string]bool{}
-	for _, s := range sites {
-		if s.Disabled || s.NoTLS {
-			continue
-		}
-		if s.CustomCertFile != "" || s.CustomKeyFile != "" {
-			continue
-		}
-		for _, d := range splitDomains(s.Domain) {
-			covered[certDomainKey(d)] = true
-		}
-		for _, d := range renderedWildcardDomainsForSite(s) {
-			covered[certDomainKey(d)] = true
-		}
-	}
-	entries, err := os.ReadDir(sitesDir)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil
-		}
-		return err
-	}
-	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), metaSuffix) {
-			continue
-		}
-		baseName := strings.TrimSuffix(e.Name(), metaSuffix)
-		if !strings.HasPrefix(baseName, managedCertPrefix) {
-			continue
-		}
-		metaPath := filepath.Join(sitesDir, e.Name())
-		data, err := os.ReadFile(metaPath)
-		if err != nil {
-			continue
-		}
-		var p placeholderMeta
-		if json.Unmarshal(data, &p) != nil {
-			continue
-		}
-		if covered[certDomainKey(p.Domain)] {
-			p.Disabled = true
-			meta, _ := json.MarshalIndent(p, "", "  ")
-			_ = os.WriteFile(metaPath, meta, 0644)
-			_ = os.Remove(filepath.Join(sitesDir, baseName+confSuffix))
-		}
-	}
-	return nil
+	return err
 }
 
 func cleanupLegacyExactManagedCertPlaceholders() error {
@@ -5607,7 +5456,9 @@ func cleanupLegacyExactManagedCertPlaceholders() error {
 			continue
 		}
 		domainKey := strings.ToLower(certDomainName(p.Domain))
-		if !acmeExactCreds[domainKey] {
+		// Only timestamp-less legacy recovery stubs may be discarded. Newer
+		// standalone requests and disabled takeover metadata must survive restarts.
+		if p.Disabled || p.CreatedOn != "" || p.ModifiedOn != "" || !acmeExactCreds[domainKey] {
 			continue
 		}
 		linked, err := domainLinkedBy(p.Domain)
@@ -5634,7 +5485,9 @@ func renderAllSiteConfs(creds []Credential) error {
 			continue
 		}
 		if strings.HasPrefix(e.Name(), wildcardGroupPrefix) && strings.HasSuffix(e.Name(), confSuffix) {
-			_ = os.Remove(filepath.Join(sitesDir, e.Name()))
+			if err := removeSiteConfig(filepath.Join(sitesDir, e.Name())); err != nil {
+				return err
+			}
 		}
 	}
 	wildcardGroups, groupedBaseNames := wildcardRouteGroupsForEntries(entries, creds)
@@ -5667,7 +5520,9 @@ func renderAllSiteConfs(creds []Credential) error {
 		metaPath := filepath.Join(sitesDir, e.Name())
 		confPath := filepath.Join(sitesDir, baseName+confSuffix)
 		if groupedBaseNames[baseName] {
-			_ = os.Remove(confPath)
+			if err := removeSiteConfig(confPath); err != nil {
+				return err
+			}
 			continue
 		}
 		data, err := os.ReadFile(metaPath)
@@ -5680,7 +5535,9 @@ func renderAllSiteConfs(creds []Credential) error {
 				continue
 			}
 			if p.Disabled {
-				_ = os.Remove(confPath)
+				if err := removeSiteConfig(confPath); err != nil {
+					return err
+				}
 				continue
 			}
 			cred := Credential{}
@@ -5696,14 +5553,18 @@ func renderAllSiteConfs(creds []Credential) error {
 					continue
 				}
 			}
-			os.WriteFile(confPath, []byte(renderPlaceholder(p.Domain, cred, p.Issuer)), 0644)
+			if err := os.WriteFile(confPath, []byte(renderPlaceholder(p.Domain, cred, p.Issuer)), 0644); err != nil {
+				return err
+			}
 		} else {
 			var s Site
 			if json.Unmarshal(data, &s) != nil {
 				continue
 			}
 			if s.Disabled {
-				_ = os.Remove(confPath)
+				if err := removeSiteConfig(confPath); err != nil {
+					return err
+				}
 				continue
 			}
 			useWildcardSiteAddress := true
@@ -5715,20 +5576,22 @@ func renderAllSiteConfs(creds []Credential) error {
 			}
 			conf, err := renderSiteWithOptions(s, creds, renderSiteOptions{UseWildcardSiteAddress: useWildcardSiteAddress})
 			if err != nil {
-				log.Printf("warn: render site %s: %v", baseName, err)
-				continue
+				return fmt.Errorf("render site %s: %w", baseName, err)
 			}
-			os.WriteFile(confPath, []byte(conf), 0644)
+			if err := os.WriteFile(confPath, []byte(conf), 0644); err != nil {
+				return err
+			}
 		}
 	}
 	for _, group := range wildcardGroups {
 		conf, err := renderWildcardRouteGroup(group, creds)
 		if err != nil {
-			log.Printf("warn: render wildcard group %s: %v", group.Address, err)
-			continue
+			return fmt.Errorf("render wildcard group %s: %w", group.Address, err)
 		}
 		name := wildcardGroupPrefix + strconv.Itoa(stableID(group.Address)) + confSuffix
-		os.WriteFile(filepath.Join(sitesDir, name), []byte(conf), 0644)
+		if err := os.WriteFile(filepath.Join(sitesDir, name), []byte(conf), 0644); err != nil {
+			return err
+		}
 	}
 	return syncWAFGlobalConf()
 }
@@ -5853,14 +5716,6 @@ func inferIssuerForDomain(domain string) IssuerConfig {
 // 通配符占位同步
 // ============================================================
 
-// collectNeededWildcards 返回仍需要独立占位站点管理的 parent wildcard -> credential_id。
-// active 代理/重定向/404 站点会直接用 *.example.com 作为 Caddy site address，
-// 不再额外生成 __cert_ 占位块，否则 Caddy 会同时看到两个 wildcard 站点。
-func collectNeededWildcards(creds []Credential) (map[string]string, error) {
-	_ = creds
-	return map[string]string{}, nil
-}
-
 func renderedWildcardDomainsForSite(s Site) []string {
 	if s.Disabled || s.NoTLS {
 		return nil
@@ -5921,36 +5776,6 @@ func wildcardDomainRenderedForHost(s Site, host string) (string, bool) {
 	return "", false
 }
 
-func collectExistingPlaceholders() (map[string]string, error) {
-	out := map[string]string{}
-	entries, err := os.ReadDir(sitesDir)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return out, nil
-		}
-		return nil, err
-	}
-	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), metaSuffix) {
-			continue
-		}
-		baseName := strings.TrimSuffix(e.Name(), metaSuffix)
-		if !strings.HasPrefix(baseName, managedCertPrefix) {
-			continue
-		}
-		data, _ := os.ReadFile(filepath.Join(sitesDir, e.Name()))
-		var p placeholderMeta
-		if json.Unmarshal(data, &p) != nil {
-			continue
-		}
-		if p.Disabled {
-			continue
-		}
-		out[p.Domain] = baseName
-	}
-	return out, nil
-}
-
 type fileBackup struct {
 	path string
 	data []byte // nil 表示原本不存在
@@ -5985,96 +5810,6 @@ func snapshotAll() ([]fileBackup, error) {
 		backups = append(backups, fileBackup{path: credentialPath, data: data})
 	}
 	return backups, nil
-}
-
-func syncWildcardPlaceholders(creds []Credential) ([]fileBackup, error) {
-	needed, err := collectNeededWildcards(creds)
-	if err != nil {
-		return nil, err
-	}
-	existing, err := collectExistingPlaceholders()
-	if err != nil {
-		return nil, err
-	}
-	renderedWildcards, err := collectRenderedWildcardDomains()
-	if err != nil {
-		return nil, err
-	}
-	var backups []fileBackup
-	for w, credID := range needed {
-		if _, ok := existing[w]; ok {
-			continue
-		}
-		cred, okC := findCredential(credID, creds)
-		if !okC {
-			return backups, fmt.Errorf("通配符 %s 关联的凭据 %s 不存在", w, credID)
-		}
-		if !isDNSCredentialProvider(cred.Provider) {
-			return backups, fmt.Errorf("通配符 %s 关联的凭据 %s 不是 ACME DNS 凭据", w, credID)
-		}
-		baseName := managedCertPrefix + strings.TrimPrefix(w, "*.")
-		confPath := filepath.Join(sitesDir, baseName+confSuffix)
-		metaPath := filepath.Join(sitesDir, baseName+metaSuffix)
-		backups = append(backups, fileBackup{path: confPath, data: nil}, fileBackup{path: metaPath, data: nil})
-		conf := renderPlaceholder(w, cred, IssuerConfig{})
-		p := placeholderMeta{Domain: w, CredentialID: credID}
-		stampPlaceholderForSave(&p, metaPath)
-		meta, _ := json.MarshalIndent(p, "", "  ")
-		if err := os.WriteFile(confPath, []byte(conf), 0644); err != nil {
-			return backups, err
-		}
-		if err := os.WriteFile(metaPath, meta, 0644); err != nil {
-			return backups, err
-		}
-	}
-	for w, baseName := range existing {
-		if _, ok := needed[w]; ok {
-			continue
-		}
-		if !renderedWildcards[certDomainKey(w)] {
-			continue
-		}
-		confPath := filepath.Join(sitesDir, baseName+confSuffix)
-		metaPath := filepath.Join(sitesDir, baseName+metaSuffix)
-		oldConf, _ := os.ReadFile(confPath)
-		oldMeta, _ := os.ReadFile(metaPath)
-		backups = append(backups, fileBackup{path: confPath, data: oldConf}, fileBackup{path: metaPath, data: oldMeta})
-		os.Remove(confPath)
-		os.Remove(metaPath)
-	}
-	return backups, nil
-}
-
-func collectRenderedWildcardDomains() (map[string]bool, error) {
-	out := map[string]bool{}
-	entries, err := os.ReadDir(sitesDir)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return out, nil
-		}
-		return nil, err
-	}
-	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), metaSuffix) {
-			continue
-		}
-		baseName := strings.TrimSuffix(e.Name(), metaSuffix)
-		if strings.HasPrefix(baseName, managedCertPrefix) {
-			continue
-		}
-		data, err := os.ReadFile(filepath.Join(sitesDir, e.Name()))
-		if err != nil {
-			continue
-		}
-		var s Site
-		if json.Unmarshal(data, &s) != nil {
-			continue
-		}
-		for _, domain := range renderedWildcardDomainsForSite(s) {
-			out[certDomainKey(domain)] = true
-		}
-	}
-	return out, nil
 }
 
 func wildcardForDomain(d string) (string, bool) {
@@ -7452,7 +7187,9 @@ func npmProxyHostItemHandler(w http.ResponseWriter, r *http.Request) {
 		appendAuditLog("proxy-host", stableID(next.Name), "updated", siteAuditMeta(next))
 		writeJSON(w, http.StatusOK, siteToNPMProxyHost(next, npmCertificatesByDomain()))
 	case http.MethodDelete:
-		deleteSite(w, site.Name)
+		if !deleteSite(w, site.Name) {
+			return
+		}
 		appendAuditLog("proxy-host", stableID(site.Name), "deleted", siteAuditMeta(site))
 	default:
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -8273,6 +8010,8 @@ func npmCertificatesHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func createCertificateFromNPM(item npmCertificate) (npmCertificate, error) {
+	siteChangeMu.Lock()
+	defer siteChangeMu.Unlock()
 	item.DomainNames = certDomainNames(item.DomainNames)
 	if item.Provider == "other" {
 		if item.NiceName == "" {
@@ -9031,7 +8770,9 @@ func handleSiteBackedItem(w http.ResponseWriter, r *http.Request, prefix string,
 		appendAuditLog(kind+"-host", stableID(next.Name), "updated", siteAuditMeta(next))
 		writeJSON(w, http.StatusOK, toNPM(next))
 	case http.MethodDelete:
-		deleteSite(w, site.Name)
+		if !deleteSite(w, site.Name) {
+			return
+		}
 		appendAuditLog(kind+"-host", stableID(site.Name), "deleted", siteAuditMeta(site))
 	default:
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -10678,26 +10419,13 @@ func accessListByID(id int) (npmAccessList, bool) {
 }
 
 func renderSitesAndReload() error {
+	siteChangeMu.Lock()
+	defer siteChangeMu.Unlock()
 	creds, err := loadCredentials()
 	if err != nil {
 		return err
 	}
-	if err := renderAllSiteConfs(creds); err != nil {
-		return err
-	}
-	if err := syncTrustedProxiesConf(); err != nil {
-		return err
-	}
-	backups, err := syncWildcardPlaceholders(creds)
-	if err != nil {
-		restoreBackups(backups)
-		return err
-	}
-	if err := validateAndReloadCaddy(); err != nil {
-		restoreBackups(backups)
-		return err
-	}
-	return nil
+	return renderAndReloadSites(creds)
 }
 
 func syncStreamsAndReload() error {
@@ -12992,7 +12720,7 @@ func certOverviewRows() []CertOverview {
 		switch {
 		case disabled:
 			ov.Status = "disabled"
-		case ov.DaysLeft <= 0:
+		case !info.NotAfter.After(time.Now()):
 			ov.Status = "expired"
 		case ov.DaysLeft <= 30:
 			ov.Status = "expiring"
@@ -13177,7 +12905,7 @@ func certOverviewRows() []CertOverview {
 			ov.ModifiedOn = ov.CreatedOn
 		}
 		switch {
-		case ov.DaysLeft <= 0:
+		case !info.NotAfter.After(time.Now()):
 			ov.Status = "expired"
 		case ov.DaysLeft <= 30:
 			ov.Status = "expiring"
@@ -13190,9 +12918,9 @@ func certOverviewRows() []CertOverview {
 
 func certOverviewToNPM(c CertOverview) npmCertificate {
 	domain := certDomainName(c.Domain)
-	expires := c.NotAfter
-	if expires.IsZero() {
-		expires = time.Now().Add(90 * 24 * time.Hour)
+	expires := ""
+	if !c.NotAfter.IsZero() {
+		expires = localTimestamp(c.NotAfter)
 	}
 	createdOn := strings.TrimSpace(c.CreatedOn)
 	if createdOn == "" {
@@ -13220,7 +12948,7 @@ func certOverviewToNPM(c CertOverview) npmCertificate {
 		Provider:    defaultString(c.Provider, "auto"),
 		NiceName:    domain,
 		DomainNames: []string{domain},
-		ExpiresOn:   localTimestamp(expires),
+		ExpiresOn:   expires,
 		Meta:        meta,
 		Owner:       localNPMUser,
 	}

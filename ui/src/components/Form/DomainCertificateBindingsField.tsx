@@ -18,10 +18,11 @@ const certCoversDomain = (certDomain: string, domain: string) => {
 	const normalizedCertDomain = certDomain.trim().toLowerCase();
 	const normalizedDomain = domain.trim().toLowerCase();
 	if (!normalizedCertDomain || !normalizedDomain) return false;
+	if (normalizedCertDomain === normalizedDomain) return true;
 	if (normalizedCertDomain.startsWith("*.")) {
 		return wildcardMatches(normalizedCertDomain, normalizedDomain);
 	}
-	return normalizedCertDomain === normalizedDomain;
+	return false;
 };
 
 const showHTTPNewCertificate = async (domain: string, onCreated: (certificate: Certificate) => void) => {
@@ -90,9 +91,12 @@ export function DomainCertificateBindingsField() {
 		}
 	}, [currentBindings, domainNames, setFieldValue, syncCertificateId]);
 
+	// Only an explicit selection enables HTTPS. Opening an existing HTTP site
+	// or clearing a selection must not silently change its listening protocol.
 	const updateBinding = (domain: string, rawValue: string) => {
 		const certificateId = Number(rawValue || 0);
 		const selectedCert = certificates.find((cert: Certificate) => cert.id === certificateId);
+		if (certificateId > 0 && selectedCert) setFieldValue("sslForced", true);
 		const next = domainNames.map((item: string) => {
 			if (item !== domain) {
 				return currentBindings.find((binding) => binding.domain === item) || { domain: item, mode: "auto" };
@@ -107,6 +111,7 @@ export function DomainCertificateBindingsField() {
 	};
 
 	const applyCreatedCertificate = (domain: string, cert: Certificate) => {
+		setFieldValue("sslForced", true);
 		const next = domainNames.map((item: string) => {
 			if (item !== domain) {
 				return currentBindings.find((binding) => binding.domain === item) || { domain: item, mode: "auto" };
@@ -149,6 +154,7 @@ export function DomainCertificateBindingsField() {
 										{matchingCerts.length > 0 ? (
 											<select
 												className="form-select"
+												aria-label={`${domain} 证书`}
 												value={selectedValue}
 												disabled={isLoading}
 												onChange={(event) => updateBinding(domain, event.target.value)}
@@ -173,7 +179,7 @@ export function DomainCertificateBindingsField() {
 										<div className="text-secondary small mt-1">
 											{selectedCert
 												? `已绑定：${selectedCert.niceName} · ${certificateProviderText(certificateProvider(selectedCert))}`
-												: "未绑定时不会强行套用其他域名的证书；请申请或选择一张匹配证书。"}
+												: "选择匹配的证书后将自动开启强制 SSL。"}
 										</div>
 									</td>
 									<td className="text-nowrap">

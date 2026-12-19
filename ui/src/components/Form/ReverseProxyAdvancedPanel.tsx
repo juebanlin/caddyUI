@@ -242,7 +242,7 @@ function SwitchField({ name, id, label, help }: { name: string; id: string; labe
 			{({ field }: any) => (
 				<label className="row align-items-center" htmlFor={id}>
 					<span className="col">
-						{label}
+						<span>{label}</span>
 						{help ? <small className="d-block text-secondary">{help}</small> : null}
 					</span>
 					<span className="col-auto">

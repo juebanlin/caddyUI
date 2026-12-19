@@ -167,7 +167,7 @@ export default function Table({ data, isFetching, onDelete, onEdit, onRenew, onD
 				id: "expiresOn",
 				header: intl.formatMessage({ id: "column.expires" }),
 				cell: (info: any) => {
-					return <DateFormatter value={info.getValue()} highlightPast />;
+					return info.getValue() ? <DateFormatter value={info.getValue()} highlightPast /> : "—";
 				},
 			}),
 			columnHelper.accessor((row: any) => row, {

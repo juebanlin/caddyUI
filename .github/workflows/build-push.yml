@@ -50,6 +50,7 @@ jobs:
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Build & push
+        id: image
         uses: docker/build-push-action@v5
         with:
           context: .
@@ -61,3 +62,19 @@ jobs:
             APP_VERSION=v${{ steps.version.outputs.app_version }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      - name: Test certificate handoff and HTTPS round trip in the built image
+        env:
+          IMAGE: docker.io/${{ secrets.DOCKERHUB_USERNAME }}/caddy-ui@${{ steps.image.outputs.digest }}
+        run: |
+          set -euo pipefail
+          cd backend
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go test -c -o "$RUNNER_TEMP/site-tests" .
+          docker run --rm --network none --platform linux/amd64 \
+            --mount "type=bind,src=$RUNNER_TEMP/site-tests,dst=/tmp/site-tests,readonly" \
+            --env CADDY_LIFECYCLE_BINARY=/usr/bin/caddy \
+            --entrypoint /tmp/site-tests "$IMAGE" \
+            -test.v -test.timeout=90s -test.run '^TestSiteLifecycle' 2>&1 | tee "$RUNNER_TEMP/site-tests.log" || {
+              echo "::error::$(grep -E 'site_lifecycle_test.go:|FAIL:|panic:|^Error:' "$RUNNER_TEMP/site-tests.log" | head -c 1400 | tr '\n' ' ')"
+              exit 1
+            }

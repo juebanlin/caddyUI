@@ -44,8 +44,8 @@ export function LogPanel() {
 				variant="ghost"
 				data-bs-toggle="tooltip"
 				data-bs-placement="bottom"
-				aria-label="Logs"
-				data-bs-original-title="Logs"
+				ariaLabel="运行日志"
+				title="运行日志"
 				onClick={() => setOpen(true)}
 			>
 				<IconTerminal2 size={24} />
@@ -68,10 +68,10 @@ export function LogPanel() {
 									<T id="logs.auto-scroll" />
 								</span>
 							</label>
-							<Button size="sm" variant="ghost" isLoading={isFetching} onClick={() => refetch()}>
+							<Button size="sm" variant="ghost" ariaLabel="刷新日志" isLoading={isFetching} onClick={() => refetch()}>
 								<IconRefresh size={18} />
 							</Button>
-							<Button size="sm" variant="ghost" onClick={() => setOpen(false)}>
+							<Button size="sm" variant="ghost" ariaLabel="关闭日志" onClick={() => setOpen(false)}>
 								<IconX size={18} />
 							</Button>
 						</div>

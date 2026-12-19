@@ -62,7 +62,7 @@ export function SSLOptionsFields({
 									type="checkbox"
 									checked={!!sslForced}
 									onChange={(e) => handleToggleChange(e, field.name)}
-									disabled={!hasCertificate}
+									disabled={!hasCertificate && !sslForced}
 								/>
 								<span className="form-check-label">
 									<T id="domains.force-ssl" />

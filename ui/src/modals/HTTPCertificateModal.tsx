@@ -1,7 +1,7 @@
 import { IconAlertTriangle } from "@tabler/icons-react";
 import { useQueryClient } from "@tanstack/react-query";
 import EasyModal, { type InnerModalProps } from "ez-modal-react";
-import { Form, Formik, Field } from "formik";
+import { Form, Formik } from "formik";
 import { type ReactNode, useState } from "react";
 import { Alert } from "react-bootstrap";
 import Modal from "react-bootstrap/Modal";
@@ -139,7 +139,7 @@ const HTTPCertificateModal = EasyModal.create(
 								issuerProvider,
 								eabKeyId,
 								eabMacKey,
-								keyType: initialMeta.keyType ?? "ecdsa",
+
 							},
 						} as any
 					}
@@ -174,26 +174,9 @@ const HTTPCertificateModal = EasyModal.create(
 											}}
 										/>
 										<CertificateAuthorityFields />
-										<Field name="meta.keyType">
-											{({ field }: any) => (
-												<div className="mb-3">
-													<label htmlFor="keyType" className="form-label">
-														<T id="certificates.key-type" />
-													</label>
-													<select id="keyType" className="form-select" {...field}>
-														<option value="rsa">
-															<T id="certificates.key-type-rsa" />
-														</option>
-														<option value="ecdsa">
-															<T id="certificates.key-type-ecdsa" />
-														</option>
-													</select>
-													<small className="form-text text-muted">
-														<T id="certificates.key-type-description" />
-													</small>
-												</div>
-											)}
-										</Field>
+										<div className="form-text mb-3">
+											密钥类型由 Caddy 自动管理，新证书默认使用 ECDSA P-256。已有证书沿用原密钥设置。
+										</div>
 									</div>
 									{testResults ? (
 										<div className="card-footer">
