@@ -34,6 +34,8 @@ jobs:
             exit 1
           fi
           echo "tag=$VERSION" >> "$GITHUB_OUTPUT"
+          # Promotion reuses the same index. Embed the target version for release builds.
+          echo "app_version=${VERSION%-release.*}" >> "$GITHUB_OUTPUT"
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v3
@@ -56,6 +58,6 @@ jobs:
           tags: ${{ secrets.DOCKERHUB_USERNAME }}/caddy-ui:${{ steps.version.outputs.tag }}
           build-args: |
             GOPROXY=https://proxy.golang.org|https://goproxy.cn|direct
-            APP_VERSION=v${{ steps.version.outputs.tag }}
+            APP_VERSION=v${{ steps.version.outputs.app_version }}
           cache-from: type=gha
           cache-to: type=gha,mode=max

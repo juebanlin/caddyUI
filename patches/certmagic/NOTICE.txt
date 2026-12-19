@@ -1,0 +1,6 @@
+This image uses a modified build of CertMagic v0.25.6 (Apache-2.0).
+Upstream: https://github.com/caddyserver/certmagic/tree/v0.25.6
+Caddy UI changes: dnsutil.go dispatches recursive DNS-01 TXT preflight
+checks to dual_txt.go, which queries both UDP and TCP resolvers.
+Patch source: https://github.com/juebanlin/caddyUI/tree/v1.0.1/patches/certmagic
+The original license and attribution are retained in the image.

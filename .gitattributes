@@ -1,0 +1,2 @@
+patches/certmagic/*.sh text eol=lf
+patches/certmagic/*.go text eol=lf

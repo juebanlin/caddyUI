@@ -19,6 +19,13 @@ ARG HTTP_PROXY=""
 ARG HTTPS_PROXY=""
 ARG NO_PROXY="*"
 ENV GOPROXY=$GOPROXY HTTP_PROXY="" HTTPS_PROXY="" NO_PROXY="*"
+COPY patches/certmagic/ /tmp/dual-dns/
+# Run tests natively, including when cross-compiling for linux/arm64.
+RUN --mount=type=cache,target=/go/pkg/mod \
+    --mount=type=cache,target=/root/.cache/go-build \
+    sh /tmp/dual-dns/prepare.sh /tmp/certmagic \
+    && cd /tmp/certmagic \
+    && go test -mod=readonly -run '^TestCaddyUIDualTXT$' -count=1 -timeout=45s .
 # Patch dnspod provider: support delegated zones and stable libdns return records
 COPY patches/dnspod-patched.go /tmp/dnspod-patched.go
 RUN --mount=type=cache,target=/go/pkg/mod \
@@ -34,7 +41,8 @@ ENV GONOSUMCHECK=github.com/caddy-dns/dnspod GONOSUMDB=github.com/caddy-dns/dnsp
 COPY collect-notices.sh /tmp/collect-notices.sh
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
-    GOOS=$TARGETOS GOARCH=$TARGETARCH xcaddy build --output /usr/bin/caddy \
+    GOOS=$TARGETOS GOARCH=$TARGETARCH xcaddy build v2.11.9 --output /usr/bin/caddy \
+    --replace github.com/caddyserver/certmagic=/tmp/certmagic \
     --with github.com/caddy-dns/alidns \
     --with github.com/caddy-dns/cloudflare \
     --with github.com/caddy-dns/dnspod=github.com/caddy-dns/dnspod@fb7cc31c \
@@ -57,7 +65,9 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     --with github.com/mholt/caddy-dynamicdns \
     --with golang.org/x/net/publicsuffix@latest \
     --with github.com/corazawaf/coraza-caddy/v2 \
+    && go version -m /usr/bin/caddy | grep -F '/tmp/certmagic' \
     && sh /tmp/collect-notices.sh /go/pkg/mod /notices \
+    && cp /tmp/dual-dns/NOTICE.txt /notices/CertMagic-modifications.txt \
     && cp /usr/local/go/LICENSE /notices/Go-LICENSE \
     && echo "=== built caddy deps ===" \
     && (go version -m /usr/bin/caddy | grep -E 'golang.org/x/net|dnspod|corazawaf|huaweicloud|rfc2136|duckdns|dynu|namecheap|porkbun|desec|route53|hetzner|gandi|ovh|scaleway|linode|godaddy' || true)
