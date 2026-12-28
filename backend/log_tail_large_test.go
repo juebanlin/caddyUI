@@ -77,7 +77,7 @@ func TestObservabilityScanPeakBounded(t *testing.T) {
 	withTempPaths(t, tmp)
 
 	const targetBytes = 64 << 20
-	line := `{"level":"error","ts":"2026-01-01T00:00:00+08:00","logger":"http.log.access","msg":"status code out of tolerances","request":{"remote_ip":"192.168.1.76","uri":"/health"}}` + "\n"
+	line := `{"level":"error","ts":"2026-01-01T00:00:00+08:00","logger":"http.log.access","msg":"upstream response failed","request":{"remote_ip":"192.168.1.76","uri":"/health"}}` + "\n"
 
 	f, err := os.Create(logFile)
 	if err != nil {
@@ -123,7 +123,7 @@ func TestObservabilityScanPeakBounded(t *testing.T) {
 	}()
 
 	start := time.Now()
-	events := readRuntimeLogEvents(0, time.Now(), 24*365*time.Hour)
+	events := readRuntimeLogEvents(0, time.Date(2026, 1, 1, 0, 1, 0, 0, time.FixedZone("CST", 8*3600)), 24*time.Hour)
 	elapsed := time.Since(start)
 	close(done)
 

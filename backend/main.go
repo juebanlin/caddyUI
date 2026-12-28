@@ -507,6 +507,12 @@ var nameRe = regexp.MustCompile(`^[a-zA-Z0-9._-]+$`)
 var idRe = regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "-log-writer" {
+		if err := streamRuntimeLog(os.Stdin, os.Stdout, os.Stderr, logFile, runtimeLogSize); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "-panel-init" {
 		if err := initializePanelAccess(); err != nil {
 			log.Fatal(err)
@@ -533,7 +539,12 @@ func main() {
 			log.Fatalf("mkdir %s: %v", d, err)
 		}
 	}
-	if err := startupMigrate(); err != nil {
+	if len(os.Args) > 1 && os.Args[1] == "-synced" {
+		// The entrypoint has already rendered all sites. Only restore process-local settings.
+		if _, err := loadSystemSettings(); err != nil {
+			log.Printf("warn: load settings: %v", err)
+		}
+	} else if err := startupMigrate(); err != nil {
 		log.Printf("warn: startup migrate failed: %v", err)
 	}
 
@@ -13319,6 +13330,11 @@ func observabilityHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func collectObservabilityOverview(now time.Time) observabilityOverview {
+	return collectOverview(now, true)
+}
+
+// Alert rules use runtime failures and aggregate metrics, not per-site access logs.
+func collectOverview(now time.Time, includeSiteLogs bool) observabilityOverview {
 	runtimeErrors := readRuntimeLogEvents(0, now, 24*time.Hour)
 	overview := observabilityOverview{
 		CollectedAt: localTimestamp(now),
@@ -13337,14 +13353,20 @@ func collectObservabilityOverview(now time.Time) observabilityOverview {
 	sites, err := readAllSites()
 	if err == nil {
 		applyUpstreamVerificationStatus(overview.Upstreams, activeHealthCheckUpstreams(sites))
-		overview.Sites = buildSiteObservability(sites, upstreamStatusMap(overview.Upstreams))
-		runtimeErrors = associateRuntimeLogEvents(runtimeErrors, sites)
+		if includeSiteLogs {
+			overview.Sites = buildSiteObservability(sites, upstreamStatusMap(overview.Upstreams))
+		}
+		if includeSiteLogs {
+			runtimeErrors = associateRuntimeLogEvents(runtimeErrors, sites)
+		}
 	} else if overview.Error == "" {
 		overview.Error = err.Error()
 	}
-	allErrors := mergeObservabilityErrors(runtimeErrors, overview.Sites, now, 24*time.Hour)
-	overview.ErrorTrend = buildErrorTrend(allErrors, now)
-	overview.RecentErrors = limitObservabilityLogEvents(allErrors, 20)
+	if includeSiteLogs {
+		allErrors := mergeObservabilityErrors(runtimeErrors, overview.Sites, now, 24*time.Hour)
+		overview.ErrorTrend = buildErrorTrend(allErrors, now)
+		overview.RecentErrors = limitObservabilityLogEvents(allErrors, 20)
+	}
 
 	// 运行时要能看出「配错」而不只是「不健康」：健康检查持续失败 = 可能路径配错。
 	// 阈值来自系统设置，用户可在界面调整。
@@ -13358,7 +13380,7 @@ func collectObservabilityOverview(now time.Time) observabilityOverview {
 		overview.LogFileSizeBytes = size
 		if size >= effectiveLogSizeWarnBytes() {
 			overview.Warnings = append(overview.Warnings, fmt.Sprintf(
-				"caddy.log 已达 %.1f MB，建议截断或配置日志轮转，避免磁盘占用与读取开销持续增长",
+				"caddy.log 已达 %.1f MB，请检查近期错误是否频繁重复",
 				float64(size)/(1<<20)))
 		}
 	}
@@ -13752,8 +13774,7 @@ func warnIfLogFileTooLarge() {
 	if err != nil || size < effectiveLogSizeWarnBytes() {
 		return
 	}
-	log.Printf("warn: caddy.log 已达 %.1f MB，建议截断（: > %s）并配置日志轮转，"+
-		"避免磁盘占用与观测读取开销持续增长", float64(size)/(1<<20), logFile)
+	log.Printf("warn: caddy.log 已达 %.1f MB，请检查近期错误是否频繁重复", float64(size)/(1<<20))
 }
 
 // healthCheckFailureSignatures 是 Caddy 主动健康检查失败时的日志特征。
@@ -14489,7 +14510,9 @@ func logsHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	n := 200
 	if s := r.URL.Query().Get("n"); s != "" {
-		fmt.Sscanf(s, "%d", &n)
+		if parsed, err := strconv.Atoi(s); err == nil && parsed > 0 {
+			n = min(parsed, 5000)
+		}
 	}
 	// 只读取尾部 n 行，不再全量加载整个日志文件。
 	lines, err := tailFileLines(logFile, n, logTailDefaultMaxBytes)

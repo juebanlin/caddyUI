@@ -18,6 +18,12 @@ func startTestServer(t *testing.T) (string, func()) {
 	t.Helper()
 	tmp := t.TempDir()
 	withTempPaths(t, tmp)
+	withTempRuntimePaths(t, tmp)
+	oldDNS, oldConf, oldWAF := dynamicDNSPath, dynamicDNSConfPath, wafConfPath
+	dynamicDNSPath = filepath.Join(tmp, "dynamic-dns.json")
+	dynamicDNSConfPath = filepath.Join(tmp, "dynamic-dns.conf")
+	wafConfPath = filepath.Join(tmp, "waf.conf")
+	t.Cleanup(func() { dynamicDNSPath, dynamicDNSConfPath, wafConfPath = oldDNS, oldConf, oldWAF })
 
 	// E2E 测试不需要真实 caddy 二进制，覆盖校验和重载函数。
 	oldValidate := validateCaddyConfigExec

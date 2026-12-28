@@ -184,7 +184,7 @@ func evaluateAlertSignals(overview observabilityOverview, thresholds AlertThresh
 			Target: "caddy.log",
 			Event:  notificationEventLogSizeExceeded,
 			Title:  "日志体积超限",
-			Message: fmt.Sprintf("caddy.log 已达 %.1f MB，超过阈值 %d MB；建议截断或配置日志轮转",
+			Message: fmt.Sprintf("caddy.log 已达 %.1f MB，超过阈值 %d MB；请检查近期错误是否频繁重复",
 				float64(overview.LogFileSizeBytes)/(1<<20), thresholds.LogSizeWarnMB),
 			Data: map[string]any{"size_bytes": overview.LogFileSizeBytes, "threshold_mb": thresholds.LogSizeWarnMB},
 		})
@@ -422,7 +422,7 @@ func runAlertEvaluation() {
 	}
 
 	now := time.Now()
-	overview := collectObservabilityOverview(now)
+	overview := collectOverview(now, false)
 	signals := evaluateAlertSignals(overview, thresholds)
 	transitions := applyAlertTransitions(signals, thresholds.UpstreamConfirmSamples, now)
 	if len(transitions) == 0 {

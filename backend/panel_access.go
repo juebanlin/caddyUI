@@ -591,7 +591,8 @@ func refreshPanelAccess() error {
 }
 func runPanelAccessLoop() {
 	for {
-		time.Sleep(30 * time.Second)
+		// Explicit panel changes reload immediately; only out-of-band renewals need polling.
+		time.Sleep(2 * time.Minute)
 		if err := refreshPanelAccess(); err != nil {
 			log.Printf("panel refresh: %v", err)
 		}

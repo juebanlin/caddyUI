@@ -25,6 +25,10 @@ import (
 
 func withTempPaths(t *testing.T, dir string) {
 	t.Helper()
+	originalLog, originalSettings := logFile, settingsPath
+	settingsPath = filepath.Join(dir, "settings.json")
+	logFile = filepath.Join(dir, "caddy.log")
+	t.Cleanup(func() { logFile, settingsPath = originalLog, originalSettings })
 	oldCredentialPath := credentialPath
 	oldCustomCertMeta := customCertMeta
 	oldCustomCertsDir := customCertsDir

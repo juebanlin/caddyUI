@@ -106,6 +106,9 @@ with tempfile.TemporaryDirectory() as temp:
         assert request(True, "PUT", "/api/caddy/panel-access", config, secure_cookie)[0] == 200
         docker("exec", name, "caddy-api", "-panel-health")
         assert peer(19443, ssl._create_unverified_context()) == business_cert
+        # The runtime log is written by the same pipe that feeds Docker logs.
+        assert "caddy-api listening" in docker("exec", name, "cat", "/config/caddy/caddy.log")
+        assert "caddy-api listening" in docker("logs", name)
         original_ca = ca_pem
         docker("restart", name)
         for attempt in range(30):
@@ -146,7 +149,8 @@ with tempfile.TemporaryDirectory() as temp:
         for role, command in (
             ("panel", ["caddy", "stop", "--address", "unix//tmp/caddy-ui-panel-admin.sock"]),
             ("business", ["caddy", "stop", "--address", "127.0.0.1:2019"]),
-            ("API", ["sh", "-c", "kill -TERM $(pidof caddy-api)"]),
+            ("API", ["sh", "-c", "for p in $(pidof caddy-api); do if grep -aq -- -synced /proc/$p/cmdline; then kill -TERM $p; fi; done"]),
+            ("writer", ["sh", "-c", "for p in $(pidof caddy-api); do if grep -aq -- -log-writer /proc/$p/cmdline; then kill -TERM $p; fi; done"]),
         ):
             result = subprocess.run(["docker", "exec", name, *command], capture_output=True, text=True)
             print(f"Stopped {role}: exec status {result.returncode}", flush=True)

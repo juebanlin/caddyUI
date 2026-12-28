@@ -266,6 +266,7 @@ func TestIsHealthCheckFailureMessage(t *testing.T) {
 func TestObservabilityOverviewIncludesWarnings(t *testing.T) {
 	tmp := t.TempDir()
 	withTempPaths(t, tmp)
+	withTempRuntimePaths(t, tmp)
 
 	// 造一个可疑的健康检查站点。
 	site := Site{
