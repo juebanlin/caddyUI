@@ -1,6 +1,6 @@
 > **非官方维护分支** · 基于 [jadylc/caddyUI](https://github.com/jadylc/caddyUI)（[MIT](LICENSE)，Copyright (c) 2024 caddy-ui contributors）。
 > 本分支增加管理面板认证和密码管理，收紧 Admin API 监听范围，并在发布镜像中附带许可声明。上游项目不负责本分支的构建或支持。
-> 推荐固定使用 [Docker Hub](https://hub.docker.com/r/juebanlin/caddy-ui/tags) 镜像 `juebanlin/caddy-ui:1.1.1`。`latest` 跟随本分支的正式版。
+> 推荐固定使用 [Docker Hub](https://hub.docker.com/r/juebanlin/caddy-ui/tags) 镜像 `juebanlin/caddy-ui:1.1.2`。`latest` 跟随本分支的正式版。
 > **部署配置**：[cloud（Linux host 网络）](deploy/cloud/) · [lan（外部网络独立 IP）](deploy/lan/) · [初始化、证书与救援说明](deploy/README.md)。两套示例均提供带注释的 `docker-compose.yml` 和 `.env.example`。
 
 <p align="center">
@@ -101,7 +101,7 @@
 ```yaml
 services:
   caddy:
-    image: juebanlin/caddy-ui:1.1.1
+    image: juebanlin/caddy-ui:1.1.2
     container_name: caddy-ui
     network_mode: host
     environment:
@@ -135,7 +135,7 @@ https://<服务器 IP>:8443/
 ```yaml
 services:
   caddy:
-    image: juebanlin/caddy-ui:1.1.1
+    image: juebanlin/caddy-ui:1.1.2
     container_name: caddy-ui
     ports:
       - "127.0.0.1:8888:8888" # 可选 HTTP 管理面板
@@ -212,9 +212,17 @@ ports:
 - 保存时会拦下会放大日志的探测配置：检查间隔不得小于 `1s`，检查超时必须小于检查间隔
   （否则探测重叠执行）。健康检查状态码支持精确值（`200`）与区间（`2xx`）。
 - 「运行观测」页面会直接列出需要处理的配置问题：可疑的健康检查配置、以及 `caddy.log`
-  体积超过 `64MB` 的告警。
+  当前文件超过配置阈值时的告警。默认阈值 64 MiB 高于 1.1.2 的轮转大小，若需提前提示，可在告警设置中调到 8–12 MiB。
 - 观测页面还会把「主动健康检查持续失败」单独拎出来告警——这类信号通常意味着检查路径配错，
   而不是上游真的故障。
+
+### 1.1.2：小内存主机的运行日志与巡检
+
+- 容器内单个 `caddy-api -log-writer` 进程从私有管道收集输出，写入当前日志并转给 Docker，不再用 `tail -F` 重新读文件。文件写入失败时会向 Docker 输出告警并改用标准输出，修复磁盘或权限问题后重启恢复文件记录。
+- 轮转使用重命名，不复制历史内容。既有超大日志在下次写入时会作为备份保留，直到被后续轮转替换。UI 只显示当前文件；如需长期保留，请另行归档。Docker 日志、按站点配置的访问日志和可选 WAF 审计文件不受该轮转规则控制。
+- 站点访问日志默认关闭，可在站点编辑的响应设置中开启。日志接口从末尾按 32 KiB 分块读取，满足行数就停止，单文件仍最多读 16 MiB。运行观测打开时才实时汇总各站点日志；后台告警只使用所需的指标和运行日志，不再扫各站点访问日志。
+- 证书自动刷新检查间隔为 2 分钟，管理设置变更仍即时应用。保留管理与业务进程隔离以及默认健康检查。
+- 比较容器 I/O 请使用相同时间段内的增量，同时检查宿主 `MemAvailable`、`/proc/pressure/memory`、`workingset_refault_file` 和 OOM 记录。一次累计读取量不等同于应用主动读取日志的字节数。
 
 ### 响应策略与错误处理
 
@@ -450,7 +458,7 @@ RU 等常见 WHOIS 响应格式的到期时间解析。
 | `/config/notification-channels.json` | 推送渠道配置 |
 | `/config/wake-devices.json` | 网络唤醒设备配置 |
 | `/config/access-logs/*.log` | 站点访问日志 |
-| `/config/caddy/caddy.log` | Caddy 和后端 API 日志 |
+| `/config/caddy/caddy.log` | 管理、业务 Caddy 和 API 的当前运行日志；16 MiB 轮转，另保留 `.1`、`.2` 两份备份 |
 | `/etc/caddy/global.d/waf.conf` | WAF 全局指令（`order coraza_waf first`），有站点启用 WAF 时自动生成 |
 | `/config/waf/audit/audit.json` | WAF 审计日志，按行追加 JSON 记录 |
 

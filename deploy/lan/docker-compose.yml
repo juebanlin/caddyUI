@@ -3,7 +3,7 @@
 name: app_caddy_ui
 services:
   caddy-ui:
-    image: '${CADDY_UI_IMAGE:-juebanlin/caddy-ui:1.1.1}'
+    image: '${CADDY_UI_IMAGE:-juebanlin/caddy-ui:1.1.2}'
     container_name: app_caddy_ui_node
     restart: always
     stop_grace_period: 30s

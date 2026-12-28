@@ -38,6 +38,12 @@ CADDY_UI_TLS_HOST 可省略或留空，此时默认内部证书使用 localhost 
 
 默认 CA 与证书都持久化；默认叶证书在到期前自动续期。回退内部证书会再次触发浏览器信任提示，HSTS 客户端可能拒绝访问，需要信任 CA 或使用救援入口。
 
+## 1.1.2：运行日志轮转与降低读取开销
+
+原有挂载和环境变量兼容，更新 `CADDY_UI_IMAGE=juebanlin/caddy-ui:1.1.2` 即可。如果 Compose 写死版本，直接更新 `image:`。在项目目录执行 `docker compose pull caddy-ui` 和 `docker compose up -d --no-deps caddy-ui`。不需要清空配置或重新申请证书；容器重建会短暂中断代理。回滚可将镜像改回 1.1.1，再重建服务。
+
+当前 `config/caddy/caddy.log` 每 16 MiB 轮转，旧文件为 `.1`、`.2`，升级前已有的超大日志可先归档。新的 `caddy-api -log-writer` 负责日志转发，原 `tail -F` 进程不再需要。Docker 日志另按 Compose 轮转。CLI 查看历史日志时也可使用 `docker compose logs --tail=100 caddy-ui`。
+
 ## 1.1.1：管理与业务 TLS 隔离
 
 管理后台使用独立 Caddy 进程、证书缓存和存储；它只加载 /config/panel/Caddyfile（包含 listener.conf），不加载业务站点。业务进程不再导入管理监听配置。管理实例关闭自动 HTTPS，不会为管理名称触发 ACME，也不抢占业务 80/443 端口。
